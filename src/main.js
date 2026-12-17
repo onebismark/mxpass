@@ -340,6 +340,7 @@ async function renderUnlock({ name, data, handle, mtime = null, lockedFile = nul
         : await ready().then(async () => openDatabase(data, await credentialsFor(pwEl.value, keyFile)));
       pwEl.value = '';
       info.hidden = true;
+      if (!legacy) import('./platform/bio-expiry.js').then((x) => x.markPasswordUnlock(key)).catch(() => {});
       if (!legacy) import('./platform/yubikey-host.js').then((y) => y.rememberSlot(key, ykSlot)).catch(() => {});
       if (keyFile && rememberKey && S.settings.rememberKeyFiles) device.rememberKeyFile(key, keyName, keyFile).catch(() => {});
       return db;
@@ -363,11 +364,17 @@ async function renderUnlock({ name, data, handle, mtime = null, lockedFile = nul
     }, bioBtn);
   } }, icon('finger'), h('span', null, 'Unlock with fingerprint or face'));
   if (!legacy && ('PublicKeyCredential' in window || isAndroidApp)) {
-    import('./platform/biometric.js').then((bio) => { bioMod = bio; return bio.has(key); }).then((on) => {
-      if (!on) return;
+    Promise.all([import('./platform/biometric.js'), import('./platform/bio-expiry.js')]).then(async ([bio, exp]) => {
+      bioMod = bio;
+      if (!(await bio.has(key))) return;
+      if (exp.bioExpired(key)) {
+        info.hidden = false;
+        info.textContent = t(`For safety, MXPass asks for your master password ${exp.expiryLabel(exp.expiryDays()).toLowerCase()}. Type it once and fingerprint / face unlock works again.`);
+        return;
+      }
       bioBtn.hidden = false;
       bioBtn.focus();
-    }, () => {});
+    }).catch(() => {});
   }
   /** Runs an unlock attempt and then opens the vault. */
   async function openWith(getDb, button = btn) {
@@ -895,10 +902,20 @@ setInterval(autoSync, 3 * 60000);
 async function biometricModal(f = S.file) {
   if (!f?.db) return;
   const bio = await import('./platform/biometric.js');
+  const exp = await import('./platform/bio-expiry.js');
   if (!(await bio.available())) return toast('This device has no fingerprint, face or PIN unlock that MXPass can use', 'warn');
   const on = await bio.has(f.key);
   const parts = E.credentialParts(f.db);
   let close;
+  const expText = () => {
+    const d = exp.expiryDays();
+    if (!d) return 'Fingerprint unlock never expires. Your master password is still needed on other devices and if the master key changes.';
+    const last = exp.lastPasswordUnlock(f.key);
+    const left = last ? Math.ceil((last + d * 86400000 - Date.now()) / 86400000) : 0;
+    return `Fingerprint unlock pauses until you type the master password, ${d === 1 ? 'once a day' : `every ${d} days`} (all vaults on this device).`
+      + (on ? (left > 0 ? ` Next time in about ${left} day${left === 1 ? '' : 's'}.` : ' Due now: your next unlock asks for the password.') : '');
+  };
+  const expNote = h('p', { class: 'note small' }, t(expText()));
   // Turning on: the first tap creates the passkey. Some devices (Safari on iPhone/iPad/Mac, some
   // Android phones) then need a second check, which the browser only allows from a new tap, so the
   // button becomes "Confirm". Every browser prompt starts inside the click handler, with no waiting.
@@ -906,7 +923,7 @@ async function biometricModal(f = S.file) {
   const label = h('span', null, 'Turn on');
   const hint = h('p', { class: 'note', hidden: true, role: 'status' });
   const setLabel = (s) => { label.textContent = t(s); };
-  const done = () => { close(); toast(`Fingerprint unlock is on for ${f.name}`, 'ok'); };
+  const done = () => { exp.markPasswordUnlock(f.key); close(); toast(`Fingerprint unlock is on for ${f.name}`, 'ok'); };
   const fail = (ex) => {
     turnOn.disabled = false;
     setLabel(step ? 'Confirm' : 'Turn on');
@@ -939,6 +956,10 @@ async function biometricModal(f = S.file) {
       : `Unlock ${f.name} on this device with your fingerprint, face or device PIN (Windows Hello, Touch ID, Android). Your master key is encrypted with a key only this device's secure hardware can produce after a successful check. Nothing leaves the device.`),
     on ? null : h('p', { class: 'note small' }, 'Anyone who can unlock this device with their fingerprint or face will be able to open this vault. Keep your master password: you still need it on other devices, and if the master key changes.'),
     parts.chalResp ? h('p', { class: 'error-text' }, 'This vault uses a YubiKey, which fingerprint unlock can\'t replace.') : null,
+    h('label', { class: 'field' }, h('span', null, 'Ask for the master password'),
+      h('select', { onchange: (e) => { exp.setExpiryDays(e.target.value); expNote.textContent = t(expText()); } },
+        exp.EXPIRY_CHOICES.map((d) => h('option', { value: d, selected: exp.expiryDays() === d }, exp.expiryLabel(d))))),
+    expNote,
     hint,
     h('div', { class: 'row end wrap' },
       h('button', { class: 'btn', onclick: () => close() }, 'Close'),
