@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   rememberKeyFiles: false,
   lang: 'auto', // interface language (auto = from the browser)
   breachCheck: false, // optional: check passwords against Have I Been Pwned (k-anonymity)
+  bioExpiryDays: 14, // fingerprint / face unlock asks for the master password again after this many days (0 = never)
   cloud: false, // optional cloud storage (Dropbox, Google Drive, OneDrive, WebDAV); off = no network at all
   maskPasswords: true, showUsernames: true, markdownNotes: true, tableView: false, showSubgroups: false, fontSize: 'normal',
   sort: 'title', sortDesc: false,

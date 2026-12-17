@@ -87,6 +87,44 @@ await page.locator('.unlock .bio-btn:not([hidden])').click();
 await page.waitForSelector('.vault');
 step(tag + 'vault reopened from "Your vaults" with fingerprint');
 
+// Expiry (like Strongbox): after N days without the master password, fingerprint unlock pauses until
+// the password is typed once. Pretend the last password unlock was 15 days ago (default is 14 days).
+const ageAll = (days) => page.evaluate((d) => {
+  const m = JSON.parse(localStorage.getItem('mxpass.bio-lastpw') || '{}');
+  for (const k of Object.keys(m)) m[k] = Date.now() - d * 86400000;
+  localStorage.setItem('mxpass.bio-lastpw', JSON.stringify(m));
+  return Object.keys(m).length;
+}, days);
+if (!(await ageAll(15))) throw new Error('no password unlock was recorded');
+await page.keyboard.press('Control+l');
+await page.waitForSelector('.unlock');
+await page.waitForFunction(() => /asks for your master password/.test(document.querySelector('.unlock')?.textContent || ''));
+if (await page.locator('.unlock .bio-btn:not([hidden])').count()) throw new Error('fingerprint offered after it expired');
+await page.locator('.unlock .pw-wrap input').fill(P);
+await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+await page.waitForSelector('.vault');
+await page.keyboard.press('Control+l');
+await page.locator('.unlock .bio-btn:not([hidden])').click();
+await page.waitForSelector('.vault');
+step(tag + 'after 15 days fingerprint unlock pauses; one master password unlock brings it back');
+
+// "Never" turns the expiry off
+await page.getByTitle('Menu', { exact: true }).click();
+await page.getByRole('button', { name: 'Fingerprint / face unlock…' }).click();
+await page.locator('.modal select').selectOption('0');
+await page.waitForFunction(() => /never expires/.test(document.querySelector('.modal')?.textContent || ''));
+await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+await ageAll(400);
+await page.keyboard.press('Control+l');
+await page.locator('.unlock .bio-btn:not([hidden])').click();
+await page.waitForSelector('.vault');
+await page.getByTitle('Menu', { exact: true }).click();
+await page.getByRole('button', { name: 'Fingerprint / face unlock…' }).click();
+await page.locator('.modal select').selectOption('14');
+await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+await ageAll(0); // back to a fresh password unlock for the steps below
+step(tag + '"Never" keeps fingerprint unlock working however long it\'s been');
+
 // Failed check (user not verified) → stays on the unlock screen with the password option
 await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
 await page.keyboard.press('Control+l');

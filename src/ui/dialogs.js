@@ -245,6 +245,7 @@ export function settingsModal() {
             if (!(await confirmBox('Delete everything on this device?', 'All vaults stored on this device, offline copies, backups, remembered key files and fingerprint unlocks will be permanently deleted. Files saved elsewhere are not affected. Download copies first if you need them.', 'Delete everything', true))) return;
             await device.wipeAll();
             await import('../platform/biometric.js').then((b) => b.removeAll()).catch(() => {});
+            await import('../platform/bio-expiry.js').then((x) => x.forget()).catch(() => {});
             if (isAndroidApp) await import('../platform/android-extra.js').then((a) => a.forgetAutofillApps());
             toast('MXPass data on this device deleted', 'ok');
             closeModal();
