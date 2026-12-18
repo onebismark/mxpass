@@ -2082,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "mxpass"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "hidapi",
  "serde",
@@ -3453,7 +3453,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-mxandroid"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "tauri",
  "tauri-plugin",

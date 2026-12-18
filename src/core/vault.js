@@ -62,14 +62,18 @@ export function createDatabase(name, credentials, preset = 'standard', { default
   return db;
 }
 
+// Opening and saving take a moment on purpose (the master key is stretched to make guessing slow),
+// so the loading bar shows meanwhile (src/platform/loadbar.js).
+const busy = (p) => (globalThis.LoadBar ? globalThis.LoadBar.track(p) : p);
+
 export async function openDatabase(data, credentials) {
-  const db = await kdbxweb.Kdbx.load(data, credentials);
+  const db = await busy(kdbxweb.Kdbx.load(data, credentials));
   return db;
 }
 
 export async function saveDatabase(db) {
   db.meta.generator = 'MXPass';
-  return db.save();
+  return busy(db.save());
 }
 
 export async function changeMasterKey(db, password, keyFileBytes) {
