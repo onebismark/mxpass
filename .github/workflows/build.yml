@@ -27,8 +27,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: MXPass-web, path: 'MXPass-web-*.zip' }
 
-  # End-to-end tests in a real Chrome: cloud (fake Dropbox/WebDAV), fingerprint unlock (virtual
-  # authenticator), breach check (fake API), offline mode, phones and 10 screen sizes, imports,
+  # End-to-end tests in a real Chrome: cloud (fake Dropbox/WebDAV), PIN unlock, breach check (fake API), offline mode, phones and 10 screen sizes, imports,
   # emergency kit, older feature suites, and the Electron app. Screenshots are uploaded as an artifact.
   e2e:
     runs-on: ubuntu-latest
@@ -92,8 +91,8 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
 
-  # Android app (Tauri 2): files via the Storage Access Framework, autofill service, fingerprint
-  # unlock (src-tauri/plugins/mxandroid). The Android project is generated fresh on every run.
+  # Android app (Tauri 2): files via the Storage Access Framework and the autofill service
+  # (src-tauri/plugins/mxandroid). The Android project is generated fresh on every run.
   # Signing: set the repo secrets ANDROID_KEYSTORE_BASE64 + ANDROID_KEYSTORE_PASSWORD (+ ANDROID_KEY_ALIAS)
   # to sign with your own key, so new builds install over old ones. Without them the APK is signed
   # with a throwaway key (fine for testing; uninstall before installing a build signed differently).

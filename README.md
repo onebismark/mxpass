@@ -28,10 +28,10 @@ MXPass covers the KeePassDX feature set and KeeWeb's way of working with files, 
 - **Safe saves:** if the file changed elsewhere since you opened it (another device, sync folder or tab), you choose **Merge**, Overwrite or Cancel. Other MXPass tabs with the same vault are warned
 - **Remember key files** on this device (opt-in)
 - **Export** to KeePass XML, CSV or a printable HTML page; **demo vault** to try things out
-- **Auto-lock picker** on the unlock and create screens: 5 to 60 minutes in 5-minute steps
+- **Auto-lock picker** on the unlock and create screens: stay unlocked 5 to 35 minutes, in 5-minute steps
 
 **New in 1.6**
-- **Fingerprint / face unlock** (Windows Hello, Touch ID, Android) per vault, via WebAuthn with the PRF extension: the master key is sealed with a key only the device's secure hardware can produce after a successful check. Turn it on from the vault menu; the master password always still works. Turned off automatically when the master key changes
+- **PIN unlock** (optional, per vault, per device): open a vault with a 4-character PIN (letters or numbers) instead of typing the master password. The master key parts (hashes, never the password) are encrypted with a key derived from the PIN (PBKDF2-SHA256) and again with a non-extractable browser key. Five wrong PINs in a row turn it off and the master password is needed; obvious PINs (1111, 1234, ABCD…) are refused. Turn it on from the vault menu (PIN unlock…); the master password always still works. Turned off automatically when the master key changes
 - **Sync status** for cloud vaults (Synced 2 min ago / Syncing / Waiting to upload / Offline / Sign in again) with **Sync now**; changes made on other devices are pulled and merged when MXPass comes back to the foreground and every few minutes
 - **Data-breach check (optional, off by default)** in Password health, using Have I Been Pwned's k-anonymity range API: only the first 5 characters of each password's SHA-1 hash are sent, through the connector page
 - **More importers:** Bitwarden JSON (including password-protected exports, PBKDF2 or Argon2id), 1Password `.1pux` (with attachments and 2FA), Apple Passwords and Proton Pass CSV
@@ -82,7 +82,7 @@ MXPass covers the KeePassDX feature set and KeeWeb's way of working with files, 
 - **Password generator** with KeePassDX's character sets (upper, lower, digits, minus, underline, space, special, brackets, extended ASCII), custom include/exclude, look-alike filter
 - **Passphrase generator** (EFF long wordlist, separator, case, optional digit)
 - **Password health:** weak, reused, empty and old passwords, checked on your device
-- Auto-lock on inactivity (5–60 min), lock when minimized, clipboard auto-clear, hide passwords by default
+- Auto-lock on inactivity (5–35 min), lock when minimized, clipboard auto-clear, hide passwords by default
 - **Stay unlocked across refreshes** (on by default, until auto-lock): reloading the page reopens your vault without the password, in that browser tab only. The open vault, one-way key hashes and its security settings are sealed with a non-extractable AES-256-GCM key on the device. The master password is never stored, nothing leaves the device, and Lock, Close, auto-lock or closing the tab end it
 
 **Look and speed**
@@ -91,7 +91,7 @@ MXPass covers the KeePassDX feature set and KeeWeb's way of working with files, 
 - ~98 KB gzipped startup; importers, KeePass 1.x, QR and word-list code load only when used and are cached for offline use
 - **App shortcuts** (New vault, Open, Generator) when installed as a PWA
 
-**Not included, because they're Android-only in KeePassDX:** form autofill / Magikeyboard (Android input services) and fingerprint unlock. Hardware-key (YubiKey challenge-response) unlock and Twofish-encrypted databases aren't supported yet.
+**Not included, because they're Android-only in KeePassDX:** form autofill / Magikeyboard (Android input services). Hardware-key (YubiKey challenge-response) unlock and Twofish-encrypted databases aren't supported yet.
 
 ## Security design
 
@@ -134,14 +134,14 @@ The Tauri build also targets Android. GitHub Actions builds a signed APK on ever
   - Websites are matched by domain. Apps are matched by an `androidapp://com.example.app` URL or an `AndroidApp` field (the KeePassDX / Keepass2Android convention).
   - For any other app, tap *Choose from MXPass…* once. Your pick is remembered on the phone (entry IDs only).
   - When the vault is locked, *Unlock MXPass* opens the app. Your login is offered right after you unlock.
-- **Fingerprint / face unlock:** uses a key in the Android Keystore that only works after a strong biometric check. Enrolling a new fingerprint turns it off for that vault.
+- **PIN unlock** works the same as on the web. (Fingerprint unlock was removed; the app deletes any fingerprint keys an earlier version stored.)
 - **Signing:** to sign with your own key, so updates install over each other, add the repo secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Without them, each build is signed with a throwaway test key.
 - Code lives in `src-tauri/plugins/mxandroid` (Kotlin) and `src/platform/android*.js`.
 
 ## Tests
 
 - `npm test`: unit tests (crypto, KDBX, TOTP, importers…)
-- `npm run build && npm run test:e2e`: end-to-end tests in your installed Chrome (cloud with fake Dropbox/WebDAV, fingerprint unlock with a virtual authenticator, breach check, offline mode, phones and 10 screen sizes, imports, emergency kit, older feature suites). `MX_E2E_ELECTRON=1` adds the Electron app (Linux needs `xvfb-run`). Run a subset with `npm run test:e2e -- cloud mobile`.
+- `npm run build && npm run test:e2e`: end-to-end tests in your installed Chrome (cloud with fake Dropbox/WebDAV, PIN unlock, breach check, offline mode, phones and 10 screen sizes, imports, emergency kit, older feature suites). `MX_E2E_ELECTRON=1` adds the Electron app (Linux needs `xvfb-run`). Run a subset with `npm run test:e2e -- cloud mobile`.
 - GitHub Actions runs both on every push and pull request and uploads screenshots as the `e2e-results` artifact.
 
 ## Develop

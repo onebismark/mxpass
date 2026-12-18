@@ -34,8 +34,8 @@ function ready() {
 // Start loading right after the first frame is on screen (doesn't delay it, and it's ready before a click).
 const warmUp = () => requestAnimationFrame(() => setTimeout(() => {
   ready().catch(() => {});
-  // Is fingerprint/face unlock possible here? (tiny module; decides whether its menu item shows)
-  if ('PublicKeyCredential' in window || isAndroidApp) import('./platform/biometric.js').then((b) => b.available()).then((v) => { S.bioAvailable = v; }, () => {});
+  // Fingerprint / face unlock was removed: delete anything an earlier version left on this device.
+  import('./platform/pin.js').then((p) => p.forgetOldFingerprintData()).catch(() => {});
 }, 0));
 const openDatabase = async (...a) => (await ready(), E.openDatabase(...a));
 const saveDatabase = async (...a) => (await ready(), E.saveDatabase(...a));
@@ -299,7 +299,7 @@ async function openDemo() {
 function autoLockSelect() {
   return h('label', { class: 'field' }, h('span', null, 'Lock automatically after'),
     h('select', { onchange: (e) => { S.settings.autoLockMin = clampAutoLock(e.target.value); storeSettings(); } },
-      AUTOLOCK_CHOICES.map((m) => h('option', { value: m, selected: S.settings.autoLockMin === m }, m === 60 ? '1 hour of inactivity' : `${m} minutes of inactivity`))));
+      AUTOLOCK_CHOICES.map((m) => h('option', { value: m, selected: S.settings.autoLockMin === m }, `${m} minutes of inactivity`))));
 }
 
 async function renderUnlock({ name, data, handle, mtime = null, lockedFile = null }) {
@@ -340,40 +340,67 @@ async function renderUnlock({ name, data, handle, mtime = null, lockedFile = nul
         : await ready().then(async () => openDatabase(data, await credentialsFor(pwEl.value, keyFile)));
       pwEl.value = '';
       info.hidden = true;
-      if (!legacy) import('./platform/bio-expiry.js').then((x) => x.markPasswordUnlock(key)).catch(() => {});
       if (!legacy) import('./platform/yubikey-host.js').then((y) => y.rememberSlot(key, ykSlot)).catch(() => {});
       if (keyFile && rememberKey && S.settings.rememberKeyFiles) device.rememberKeyFile(key, keyName, keyFile).catch(() => {});
       return db;
     });
   };
-  // Fingerprint / face unlock (when turned on for this vault on this device). The prompt must start
-  // in the tap itself (Safari/iPhone blocks it after any wait), so the module is loaded beforehand.
-  let bioMod = null;
-  const bioBtn = h('button', { type: 'button', class: 'btn big wide bio-btn', hidden: true, onclick: () => {
-    if (busy || !bioMod) return;
-    const bio = bioMod;
-    const asked = bio.unlock(key);
-    asked.catch(() => {}); // handled in openWith
+  // PIN unlock (when set up for this vault on this device): a 4-character PIN instead of the master
+  // password. The master password part stays one tap away.
+  let pinMod = null, pinInput;
+  const pinBtn = h('button', { type: 'button', class: 'btn primary big wide', onclick: () => unlockWithPin() }, icon('unlock'), h('span', null, 'Unlock with PIN'));
+  const pinErr = h('p', { class: 'error-text' });
+  let pwPart;
+  const pinPart = h('div', { class: 'stack pin-part', hidden: true },
+    h('label', { class: 'field' }, h('span', null, 'PIN'),
+      h('input', {
+        ref: (el) => (pinInput = el), class: 'pin-input', type: 'password', maxlength: 4, autocomplete: 'off', autocapitalize: 'characters',
+        spellcheck: false, inputmode: 'text', 'aria-label': 'PIN', placeholder: '••••',
+        oninput: (e) => {
+          e.target.value = e.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 4);
+          pinErr.textContent = '';
+          if (e.target.value.length === 4) unlockWithPin();
+        },
+        onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); unlockWithPin(); } },
+      })),
+    pinErr,
+    pinBtn,
+    h('button', { type: 'button', class: 'btn ghost wide', onclick: () => showPin(false) }, 'Use master password instead'));
+  const usePinLink = h('button', { type: 'button', class: 'btn ghost wide', hidden: true, onclick: () => showPin(true) }, icon('unlock'), h('span', null, 'Use PIN instead'));
+  function showPin(on) {
+    pinPart.hidden = !on;
+    pwPart.hidden = on;
+    btn.hidden = on;
+    usePinLink.hidden = on || !pinMod;
+    err.textContent = '';
+    setTimeout(() => (on ? pinInput : pwEl)?.focus(), 0);
+  }
+  function unlockWithPin() {
+    if (busy || !pinMod) return;
+    const value = pinInput.value;
+    if (value.length !== 4) { pinErr.textContent = t('Enter your 4-character PIN.'); return; }
     openWith(async () => {
-      const parts = await asked;
+      let parts;
+      try { parts = await pinMod.unlock(key, value); } catch (ex) {
+        pinInput.value = '';
+        if (ex?.code === 'pin-locked') { pinMod = null; showPin(false); err.textContent = t(ex.message); const e2 = new Error(ex.message); e2.code = 'cancelled'; throw e2; }
+        const e2 = new Error(ex.message); e2.code = 'pin'; throw e2;
+      }
       await ready();
       try { return await openDatabase(data, E.credentialsFromParts(parts)); } catch (ex) {
-        if (ex?.code === 'InvalidKey') { await bio.remove(key).catch(() => {}); bioBtn.hidden = true; throw new Error('The master key was changed, so fingerprint unlock was turned off for this vault. Use your master password.'); }
+        if (ex?.code === 'InvalidKey') {
+          await pinMod.remove(key).catch(() => {}); pinMod = null; showPin(false);
+          const e2 = new Error('The master key was changed, so PIN unlock was turned off for this vault. Use your master password.'); e2.code = 'pin'; throw e2;
+        }
         throw ex;
       }
-    }, bioBtn);
-  } }, icon('finger'), h('span', null, 'Unlock with fingerprint or face'));
-  if (!legacy && ('PublicKeyCredential' in window || isAndroidApp)) {
-    Promise.all([import('./platform/biometric.js'), import('./platform/bio-expiry.js')]).then(async ([bio, exp]) => {
-      bioMod = bio;
-      if (!(await bio.has(key))) return;
-      if (exp.bioExpired(key)) {
-        info.hidden = false;
-        info.textContent = t(`For safety, MXPass asks for your master password ${exp.expiryLabel(exp.expiryDays()).toLowerCase()}. Type it once and fingerprint / face unlock works again.`);
-        return;
-      }
-      bioBtn.hidden = false;
-      bioBtn.focus();
+    }, pinBtn);
+  }
+  if (!legacy) {
+    import('./platform/pin.js').then(async (pin) => {
+      if (!(await pin.has(key))) return;
+      pinMod = pin;
+      showPin(true);
     }).catch(() => {});
   }
   /** Runs an unlock attempt and then opens the vault. */
@@ -411,10 +438,12 @@ async function renderUnlock({ name, data, handle, mtime = null, lockedFile = nul
     } catch (ex) {
       const code = ex?.code || '';
       info.hidden = true;
-      if (code !== 'cancelled') err.textContent = t(code === 'InvalidKey' ? `Wrong master password${ykSlot ? ', key file or YubiKey' : ' or key file'}.` : code === 'no-yubikey' || code === 'timeout' ? ex.message : `Could not open: ${ex.message || ex}`);
+      if (code === 'pin') pinErr.textContent = t(ex.message);
+      else if (code !== 'cancelled') err.textContent = t(code === 'InvalidKey' ? `Wrong master password${ykSlot ? ', key file or YubiKey' : ' or key file'}.` : code === 'no-yubikey' || code === 'timeout' ? ex.message : `Could not open: ${ex.message || ex}`);
       button.disabled = false;
       button.lastChild.textContent = label;
       if (button === btn) pwEl.select();
+      else if (button === pinBtn && !pinPart.hidden) pinInput.focus();
     } finally {
       busy = false;
     }
@@ -426,8 +455,9 @@ async function renderUnlock({ name, data, handle, mtime = null, lockedFile = nul
         logo(56),
         h('h1', { class: 'small-h' }, fromLock ? 'Vault ' : 'Unlock ', h('em', null, fromLock ? 'locked' : 'database')),
         h('p', { class: 'file-pill' }, icon(storage.isDevice(handle) ? 'database' : storage.isCloud(handle) ? 'cloud' : 'folder', 15), name, storage.isCloud(handle) ? h('span', { class: 'muted small' }, ` · ${cloud.providerName(handle.cloud)}`) : null),
-        bioBtn,
         legacy ? h('p', { class: 'note' }, 'This is a KeePass 1.x (.kdb) file. MXPass opens it and saves it as a new KDBX 4 file. Your original file isn\'t changed.') : null,
+        pinPart,
+        h('div', { class: 'stack pw-part', ref: (el) => (pwPart = el) },
         h('label', { class: 'field' }, h('span', null, 'Master password'),
           passwordInput({ ref: (el) => (pwEl = el), autofocus: true, placeholder: 'Enter master password' })),
         h('div', { class: 'row between keyrow' },
@@ -440,12 +470,13 @@ async function renderUnlock({ name, data, handle, mtime = null, lockedFile = nul
             },
           }, icon('key', 15), 'Key file…')),
         S.settings.rememberKeyFiles ? h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: rememberKey, onchange: (e) => (rememberKey = e.target.checked) }), 'Remember the key file on this device') : null,
-        ykRow,
+        ykRow),
         autoLockSelect(),
         fromLock || legacy ? null : h('label', { class: 'check small' }, h('input', { type: 'checkbox', onchange: (e) => (readOnly = e.target.checked) }), 'Open read-only (no changes can be saved)'),
         info,
         err,
         btn,
+        usePinLink,
         h('button', {
           type: 'button', class: 'btn ghost wide',
           onclick: async () => {
@@ -898,74 +929,44 @@ function autoSync() {
 document.addEventListener('visibilitychange', autoSync);
 setInterval(autoSync, 3 * 60000);
 
-/** Fingerprint / face unlock for one vault on this device: show its state, turn it on or off. */
-async function biometricModal(f = S.file) {
+/** PIN unlock for one vault on this device: set a 4-character PIN, change it, or turn it off. */
+async function pinModal(f = S.file) {
   if (!f?.db) return;
-  const bio = await import('./platform/biometric.js');
-  const exp = await import('./platform/bio-expiry.js');
-  if (!(await bio.available())) return toast('This device has no fingerprint, face or PIN unlock that MXPass can use', 'warn');
-  const on = await bio.has(f.key);
+  const pin = await import('./platform/pin.js');
+  const on = await pin.has(f.key);
   const parts = E.credentialParts(f.db);
-  let close;
-  const expText = () => {
-    const d = exp.expiryDays();
-    if (!d) return 'Fingerprint unlock never expires. Your master password is still needed on other devices and if the master key changes.';
-    const last = exp.lastPasswordUnlock(f.key);
-    const left = last ? Math.ceil((last + d * 86400000 - Date.now()) / 86400000) : 0;
-    return `Fingerprint unlock pauses until you type the master password, ${d === 1 ? 'once a day' : `every ${d} days`} (all vaults on this device).`
-      + (on ? (left > 0 ? ` Next time in about ${left} day${left === 1 ? '' : 's'}.` : ' Due now: your next unlock asks for the password.') : '');
-  };
-  const expNote = h('p', { class: 'note small' }, t(expText()));
-  // Turning on: the first tap creates the passkey. Some devices (Safari on iPhone/iPad/Mac, some
-  // Android phones) then need a second check, which the browser only allows from a new tap, so the
-  // button becomes "Confirm". Every browser prompt starts inside the click handler, with no waiting.
-  let step = null;
-  const label = h('span', null, 'Turn on');
-  const hint = h('p', { class: 'note', hidden: true, role: 'status' });
-  const setLabel = (s) => { label.textContent = t(s); };
-  const done = () => { exp.markPasswordUnlock(f.key); close(); toast(`Fingerprint unlock is on for ${f.name}`, 'ok'); };
-  const fail = (ex) => {
-    turnOn.disabled = false;
-    setLabel(step ? 'Confirm' : 'Turn on');
-    if (ex?.code === 'cancelled') {
-      if (step) hint.textContent = t('Tap Confirm and check your fingerprint or face once more to finish.');
-      return;
-    }
-    step = null;
-    hint.hidden = true;
-    toast(ex?.message || String(ex), 'error');
-  };
-  const turnOn = h('button', { class: 'btn primary', disabled: parts.chalResp, onclick: () => {
-    if (turnOn.disabled) return;
-    turnOn.disabled = true;
-    setLabel('Waiting for your fingerprint or face…');
-    if (step) { step.confirm().then(done, fail); return; }
-    bio.enable(f.key, f.name, parts).then((next) => {
-      if (!next) return done();
-      step = next;
-      turnOn.disabled = false;
-      setLabel('Confirm');
-      hint.hidden = false;
-      hint.textContent = t('Almost done: tap Confirm and check your fingerprint or face once more.');
-      turnOn.focus();
-    }, fail);
-  } }, icon('finger', 16), label);
-  close = modal('Fingerprint / face unlock', h('div', { class: 'stack' },
+  let close, a, b;
+  const err = h('p', { class: 'error-text' });
+  const pinField = (label, ref) => h('label', { class: 'field' }, h('span', null, label),
+    h('input', {
+      ref, class: 'pin-input', type: 'password', maxlength: 4, autocomplete: 'off', autocapitalize: 'characters', spellcheck: false,
+      inputmode: 'text', placeholder: '••••', oninput: (e) => { e.target.value = e.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 4); err.textContent = ''; },
+    }));
+  const save = h('button', { class: 'btn primary', onclick: async () => {
+    const weak = pin.weakPin(a.value);
+    if (weak) { err.textContent = t(weak); a.focus(); return; }
+    if (a.value !== b.value) { err.textContent = t('The two PINs don\'t match.'); b.select(); return; }
+    save.disabled = true;
+    try {
+      await pin.enable(f.key, f.name, parts, a.value);
+      close();
+      toast(on ? `PIN changed for ${f.name}` : `PIN unlock is on for ${f.name}`, 'ok');
+    } catch (ex) { err.textContent = t(ex.message || String(ex)); save.disabled = false; }
+  } }, on ? 'Change PIN' : 'Turn on');
+  close = modal('PIN unlock', h('div', { class: 'stack' },
     h('p', { class: 'muted' }, on
-      ? `On for ${f.name} on this device. You can still unlock with your master password at any time.`
-      : `Unlock ${f.name} on this device with your fingerprint, face or device PIN (Windows Hello, Touch ID, Android). Your master key is encrypted with a key only this device's secure hardware can produce after a successful check. Nothing leaves the device.`),
-    on ? null : h('p', { class: 'note small' }, 'Anyone who can unlock this device with their fingerprint or face will be able to open this vault. Keep your master password: you still need it on other devices, and if the master key changes.'),
-    parts.chalResp ? h('p', { class: 'error-text' }, 'This vault uses a YubiKey, which fingerprint unlock can\'t replace.') : null,
-    h('label', { class: 'field' }, h('span', null, 'Ask for the master password'),
-      h('select', { onchange: (e) => { exp.setExpiryDays(e.target.value); expNote.textContent = t(expText()); } },
-        exp.EXPIRY_CHOICES.map((d) => h('option', { value: d, selected: exp.expiryDays() === d }, exp.expiryLabel(d))))),
-    expNote,
-    hint,
+      ? `On for ${f.name} on this device. Your master password always works too. You can set a new PIN below.`
+      : `Open ${f.name} on this device with a 4-character PIN (letters or numbers) instead of typing your master password. Your master password always works too.`),
+    h('p', { class: 'note small' }, `After ${pin.MAX_TRIES} wrong PINs in a row, PIN unlock turns itself off and the master password is needed. The PIN only works on this device; anyone who knows it and has this device can open the vault, so don't use your phone's unlock code.`),
+    parts.chalResp ? h('p', { class: 'error-text' }, 'This vault uses a YubiKey, which a PIN can\'t replace.') : h('div', { class: 'stack' },
+      pinField(on ? 'New PIN' : 'PIN', (el) => (a = el)),
+      pinField('Type it again', (el) => (b = el)),
+      err),
     h('div', { class: 'row end wrap' },
       h('button', { class: 'btn', onclick: () => close() }, 'Close'),
-      on
-        ? h('button', { class: 'btn danger', onclick: async () => { await bio.remove(f.key); close(); toast('Fingerprint unlock turned off for this vault'); } }, 'Turn off')
-        : turnOn)));
+      on ? h('button', { class: 'btn danger', onclick: async () => { await pin.remove(f.key); close(); toast('PIN unlock turned off for this vault'); } }, 'Turn off') : null,
+      parts.chalResp ? null : save)));
+  setTimeout(() => a?.focus(), 50);
 }
 
 /**
@@ -1086,7 +1087,7 @@ function unlockFile(f) {
 
 Object.assign(actions, {
   save, saveAll, lock, closeVault, closeFile, markDirty, canAutoSave, downloadCopy, unlockFile, saveToCloud, openCloud: openCloudFlow, cloudOn: () => cloud.enabled(),
-  biometric: biometricModal, bioOn: () => !!S.bioAvailable, syncNow, autofillSync,
+  pin: pinModal, syncNow, autofillSync,
   // Switch language without reloading: rebuild the current screen in the new language.
   relocalize: async () => {
     await loadLanguage(S.settings.lang);

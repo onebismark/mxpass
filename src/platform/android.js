@@ -1,7 +1,7 @@
 // MXPass Android app (Tauri). Talks to the `mxandroid` plugin (src-tauri/plugins/mxandroid):
 //  - files: the Storage Access Framework. Only files the user picks, read and saved in place.
 //    A file is referred to by its content:// address (a string, like a desktop path).
-// Autofill and fingerprint unlock live in android-extra.js, loaded only inside the Android app.
+// Autofill lives in android-extra.js, loaded only inside the Android app.
 // Everywhere else this module is inert (and tiny).
 
 const tauri = typeof window !== 'undefined' ? window.__TAURI__ : undefined;

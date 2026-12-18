@@ -1,41 +1,17 @@
-// Android app only (loaded on demand): autofill index, fingerprint/face unlock, status.
+// Android app only (loaded on demand): autofill index and status.
 //  - autofill: while a vault is unlocked, its logins are handed to the autofill service in memory;
 //    locking clears them. Nothing is written to disk.
-//  - fingerprint/face: master-key parts sealed by a key in the Android Keystore.
-import { call, toB64, fromB64, isAndroidApp } from './android.js';
+import { call, isAndroidApp } from './android.js';
 
 // ---- status ----
 let statusP = null;
 export function status(fresh = false) {
-  if (!isAndroidApp) return Promise.resolve({ autofillSupported: false, autofillEnabled: false, biometric: false });
-  if (!statusP || fresh) statusP = call('status').catch(() => ({ autofillSupported: false, autofillEnabled: false, biometric: false }));
+  if (!isAndroidApp) return Promise.resolve({ autofillSupported: false, autofillEnabled: false });
+  if (!statusP || fresh) statusP = call('status').catch(() => ({ autofillSupported: false, autofillEnabled: false }));
   return statusP;
 }
 export const openAutofillSettings = () => call('open_autofill_settings');
 export const forgetAutofillApps = () => (isAndroidApp ? call('forget_apps').catch(() => {}) : Promise.resolve());
-
-// ---- fingerprint / face (Android Keystore) ----
-export const bio = {
-  available: async () => !!(await status()).biometric,
-  has: async (key) => !!(await call('bio_status', { key }).catch(() => ({}))).has,
-  remove: (key) => call('bio_remove', { key }),
-  removeAll: () => call('bio_remove', {}),
-  async enable(key, secrets) {
-    const json = JSON.stringify({ v: 1, pw: secrets.pw ? [...secrets.pw] : null, kf: secrets.kf ? [...secrets.kf] : null });
-    try { await call('bio_enable', { key, secret: toB64(new TextEncoder().encode(json)) }); } catch (e) { throw bioError(e); }
-  },
-  async unlock(key) {
-    let r;
-    try { r = await call('bio_unlock', { key }); } catch (e) { throw bioError(e); }
-    const j = JSON.parse(new TextDecoder().decode(fromB64(r.secret)));
-    return { pw: j.pw ? new Uint8Array(j.pw) : null, kf: j.kf ? new Uint8Array(j.kf) : null };
-  },
-};
-function bioError(e) {
-  const msg = typeof e === 'string' ? e : e?.message || String(e);
-  const code = /changed, so fingerprint unlock was turned off/.test(msg) ? 'InvalidKey' : /cancel/i.test(msg) ? 'cancelled' : undefined;
-  return Object.assign(new Error(msg), code ? { code } : {});
-}
 
 // ---- autofill index ----
 const hostOf = (u) => {
