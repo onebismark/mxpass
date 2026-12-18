@@ -5,7 +5,7 @@ import { t } from '../i18n/i18n.js';
 import { strength } from '../core/strength.js';
 import { glyphFor } from '../core/icons.js';
 
-export const VERSION = '1.6.0';
+export const VERSION = '1.6.1';
 
 // ---------- settings (non-secret, stored locally) ----------
 export const DEFAULT_SETTINGS = {

@@ -1,4 +1,5 @@
 /* global __MX_SITE__ */
+import './platform/loadbar.js'; // thin loading bar while MXPass is working
 import './style.css';
 import { h, clear, icon, logo } from './ui/dom.js';
 import {
@@ -917,6 +918,7 @@ async function syncNow(f = S.file, { manual = false } = {}) {
       else if (manual) toast(e.code === 'offline' ? 'You\'re offline. Changes stay on this device until you\'re back online' : `Sync failed: ${e.message}`, 'warn');
     }
   })().finally(() => { f.syncing = null; });
+  if (manual && window.LoadBar) window.LoadBar.track(f.syncing);
   return f.syncing;
 }
 let lastAutoSync = 0;
