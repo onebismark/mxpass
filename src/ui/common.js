@@ -10,23 +10,22 @@ export const VERSION = '1.6.0';
 // ---------- settings (non-secret, stored locally) ----------
 export const DEFAULT_SETTINGS = {
   theme: 'system', // 'light' (off-white) | 'dark' | 'system'
-  autoLockMin: 15, // 5–60 in steps of 5, chosen when unlocking
+  autoLockMin: 15, // 5–35 in steps of 5, chosen when unlocking
   clipboardSec: 20, lockOnHide: false, autoSave: true, rememberRecent: true, stayUnlocked: true, androidAutofill: true,
   cacheOpened: true, // keep an encrypted offline copy of opened files on this device (KeeWeb-style)
   backupsKeep: 10, // local encrypted backups per database (0 = off)
   rememberKeyFiles: false,
   lang: 'auto', // interface language (auto = from the browser)
   breachCheck: false, // optional: check passwords against Have I Been Pwned (k-anonymity)
-  bioExpiryDays: 14, // fingerprint / face unlock asks for the master password again after this many days (0 = never)
   cloud: false, // optional cloud storage (Dropbox, Google Drive, OneDrive, WebDAV); off = no network at all
   maskPasswords: true, showUsernames: true, markdownNotes: true, tableView: false, showSubgroups: false, fontSize: 'normal',
   sort: 'title', sortDesc: false,
   search: { title: true, username: true, url: true, notes: true, custom: true, tags: true, password: false, history: false, caseSensitive: false, regex: false, currentGroup: false, includeBin: false },
 };
-export const AUTOLOCK_CHOICES = Array.from({ length: 12 }, (_, i) => (i + 1) * 5); // 5, 10 … 60
+export const AUTOLOCK_CHOICES = Array.from({ length: 7 }, (_, i) => (i + 1) * 5); // 5, 10 … 35 minutes
 export function clampAutoLock(m) {
   const n = Math.round((Number(m) || 15) / 5) * 5;
-  return Math.min(60, Math.max(5, n));
+  return Math.min(35, Math.max(5, n));
 }
 function loadSettings() {
   try {

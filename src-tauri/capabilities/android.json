@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "android",
-  "description": "MXPass on Android: picked files, autofill and fingerprint unlock (plugins/mxandroid).",
+  "description": "MXPass on Android: picked files and autofill (plugins/mxandroid).",
   "windows": ["main"],
   "platforms": ["android"],
   "permissions": ["mxandroid:default"]

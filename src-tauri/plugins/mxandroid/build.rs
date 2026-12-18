@@ -11,10 +11,6 @@ const COMMANDS: &[&str] = &[
     "write_document",
     "stat_document",
     "release_document",
-    "bio_status",
-    "bio_enable",
-    "bio_unlock",
-    "bio_remove",
 ];
 
 fn main() {

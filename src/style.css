@@ -648,8 +648,6 @@ body { overscroll-behavior-y: none; }
   .btn:hover { transform: none; }
   .entry:hover:not(.active), .group:hover:not(.active) { background: transparent; }
 }
-.bio-btn { border-color: var(--accent); color: var(--accent); }
-.bio-btn svg { width: 20px; height: 20px; }
 
 /* cloud sync status */
 .sync-pill {
@@ -700,3 +698,8 @@ body { overscroll-behavior-y: none; }
 }
 @media (max-width: 759px) { [dir=rtl] .back-btn { margin-left: 0; margin-right: -6px; } }
 [dir=rtl] .menu-item.checked::after { margin-left: 0; margin-right: auto; }
+
+/* PIN unlock */
+.pin-input { text-align: center; font-size: 1.6rem; letter-spacing: .6em; padding-left: .6em; font-family: var(--mono, ui-monospace, monospace); text-transform: uppercase; }
+.pin-part, .pw-part { width: 100%; }
+.pin-part[hidden], .pw-part[hidden] { display: none !important; }

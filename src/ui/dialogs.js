@@ -203,7 +203,7 @@ export function settingsModal() {
     chk('tableView', 'Table view for the entry list', () => actions.rerender?.()),
     chk('showSubgroups', 'Show entries from subgroups', () => actions.rerender?.()),
     h('h3', { class: 'sec-title' }, 'Security'),
-    sel('autoLockMin', 'Lock automatically after', AUTOLOCK_CHOICES.map((m) => [m, m === 60 ? '1 hour of inactivity' : `${m} minutes of inactivity`]), (v) => { s.autoLockMin = clampAutoLock(v); storeSettings(); }, 'You can also pick this each time you unlock. Locking keeps unsaved changes encrypted in memory.'),
+    sel('autoLockMin', 'Lock automatically after', AUTOLOCK_CHOICES.map((m) => [m, `${m} minutes of inactivity`]), (v) => { s.autoLockMin = clampAutoLock(v); storeSettings(); }, 'You can also pick this each time you unlock. Locking keeps unsaved changes encrypted in memory.'),
     num('clipboardSec', 'Clear clipboard after (seconds)', 0, 600, '0 keeps copied values in the clipboard.'),
     chk('lockOnHide', 'Lock when the window is minimized or hidden'),
     chk('stayUnlocked', 'Stay unlocked when the page is refreshed (until auto-lock)', (on) => actions.sessionSetting?.(on)),
@@ -242,10 +242,9 @@ export function settingsModal() {
         h('p', { class: 'muted small' }, 'Everything is encrypted with your master keys and stays in this browser on this device.'),
         h('div', { class: 'row gap wrap' },
           h('button', { class: 'btn small danger', onclick: async () => {
-            if (!(await confirmBox('Delete everything on this device?', 'All vaults stored on this device, offline copies, backups, remembered key files and fingerprint unlocks will be permanently deleted. Files saved elsewhere are not affected. Download copies first if you need them.', 'Delete everything', true))) return;
+            if (!(await confirmBox('Delete everything on this device?', 'All vaults stored on this device, offline copies, backups, remembered key files and PIN unlocks will be permanently deleted. Files saved elsewhere are not affected. Download copies first if you need them.', 'Delete everything', true))) return;
             await device.wipeAll();
-            await import('../platform/biometric.js').then((b) => b.removeAll()).catch(() => {});
-            await import('../platform/bio-expiry.js').then((x) => x.forget()).catch(() => {});
+            await import('../platform/pin.js').then((p) => p.removeAll()).catch(() => {});
             if (isAndroidApp) await import('../platform/android-extra.js').then((a) => a.forgetAutofillApps());
             toast('MXPass data on this device deleted', 'ok');
             closeModal();
@@ -287,9 +286,9 @@ export function changeKeyModal() {
       S.file.ykSlot = ykSlot;
       yk.rememberSlot(S.file.key, ykSlot);
     }
-    // The old master key sealed for fingerprint unlock no longer opens the vault.
-    const hadBio = await import('../platform/biometric.js').then((b) => b.has(S.file.key).then((on) => on && b.remove(S.file.key).then(() => true))).catch(() => false);
-    if (hadBio) toast('Fingerprint unlock was turned off for this vault. Turn it on again with the new key', 'warn');
+    // The old master key saved for PIN unlock no longer opens the vault.
+    const hadPin = await import('../platform/pin.js').then((p) => p.has(S.file.key).then((on) => on && p.remove(S.file.key).then(() => true))).catch(() => false);
+    if (hadPin) toast('PIN unlock was turned off for this vault. Set a PIN again for the new key', 'warn');
     closeModal();
     actions.markDirty();
     await actions.save();

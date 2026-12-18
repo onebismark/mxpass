@@ -14,7 +14,6 @@ import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.fragment.app.FragmentActivity
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -55,16 +54,10 @@ class CreateArgs {
     var mime: String = "application/octet-stream"
 }
 
-@InvokeArg
-class BioArgs {
-    var key: String? = null
-    var secret: String = ""
-}
-
 /**
  * MXPass ↔ Android. Files go through the Storage Access Framework (only the files the user picks,
  * read and written in place), logins go to the autofill service in memory while unlocked, and
- * fingerprint unlock uses the Android Keystore. No network, no storage permissions.
+ * PIN unlock happens in the app itself. No network, no storage permissions.
  */
 @TauriPlugin
 class MxAndroidPlugin(private val activity: Activity) : Plugin(activity) {
@@ -72,6 +65,7 @@ class MxAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     private var pendingPersist = true
 
     override fun load(webView: WebView) {
+        forgetOldFingerprintData()
         // Keep the app clear of the status bar, notch, navigation bar and on-screen keyboard.
         val target = (webView.parent as? View) ?: webView
         ViewCompat.setOnApplyWindowInsetsListener(target) { v, insets ->
@@ -104,7 +98,6 @@ class MxAndroidPlugin(private val activity: Activity) : Plugin(activity) {
             enabled = runCatching { activity.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() == true }.getOrDefault(false)
         }
         r.put("autofillEnabled", enabled)
-        r.put("biometric", MxBiometric.available(activity))
         invoke.resolve(r)
     }
 
@@ -253,51 +246,15 @@ class MxAndroidPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve()
     }
 
-    // ---------- fingerprint / face ----------
-
-    @Command
-    fun bioStatus(invoke: Invoke) {
-        val key = invoke.parseArgs(BioArgs::class.java).key
-        val r = JSObject()
-        r.put("available", MxBiometric.available(activity))
-        r.put("has", key != null && MxBiometric.has(activity, key))
-        invoke.resolve(r)
-    }
-
-    @Command
-    fun bioEnable(invoke: Invoke) {
-        val args = invoke.parseArgs(BioArgs::class.java)
-        val key = args.key ?: return invoke.reject("Missing vault key.")
-        val fa = activity as? FragmentActivity ?: return invoke.reject("Fingerprint unlock isn't available in this build.")
-        val secret = Base64.decode(args.secret, Base64.NO_WRAP)
-        activity.runOnUiThread {
-            MxBiometric.enable(fa, key, secret) { r ->
-                secret.fill(0)
-                r.fold({ invoke.resolve() }, { e -> invoke.reject(e.message, if (e is MxBiometric.Cancelled) "cancelled" else null) })
-            }
+    // Fingerprint / face unlock was removed from MXPass: delete what an earlier version left behind
+    // (the sealed master-key parts and their Android Keystore keys).
+    private fun forgetOldFingerprintData() {
+        runCatching {
+            val prefs = activity.getSharedPreferences("mxpass.bio", android.content.Context.MODE_PRIVATE)
+            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val aliases = prefs.all.keys.toList() + ks.aliases().toList().filter { it.startsWith("mxbio_") }
+            for (a in aliases.distinct()) runCatching { ks.deleteEntry(a) }
+            prefs.edit().clear().apply()
         }
-    }
-
-    @Command
-    fun bioUnlock(invoke: Invoke) {
-        val key = invoke.parseArgs(BioArgs::class.java).key ?: return invoke.reject("Missing vault key.")
-        val fa = activity as? FragmentActivity ?: return invoke.reject("Fingerprint unlock isn't available in this build.")
-        activity.runOnUiThread {
-            MxBiometric.unlock(fa, key) { r ->
-                r.fold({ bytes ->
-                    val out = JSObject().put("secret", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                    bytes.fill(0)
-                    invoke.resolve(out)
-                }, { e ->
-                    invoke.reject(e.message, when (e) { is MxBiometric.Invalidated -> "InvalidKey"; is MxBiometric.Cancelled -> "cancelled"; else -> null })
-                })
-            }
-        }
-    }
-
-    @Command
-    fun bioRemove(invoke: Invoke) {
-        MxBiometric.remove(activity, invoke.parseArgs(BioArgs::class.java).key)
-        invoke.resolve()
     }
 }

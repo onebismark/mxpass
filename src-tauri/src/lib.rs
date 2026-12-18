@@ -3,7 +3,7 @@
 //! 8-byte HID feature reports to a plugged-in YubiKey (the challenge-response protocol itself
 //! runs in the app). No commands with file-system or shell access are exposed on desktop.
 //! On Android, the `mxandroid` plugin (plugins/mxandroid) reads and writes only the files the user
-//! picks, runs the autofill service and fingerprint unlock.
+//! picks, runs the autofill service.
 
 mod yubikey;
 
