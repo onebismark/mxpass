@@ -165,9 +165,10 @@ jobs:
   #    package.json (v1.6.2 …): a new version makes a new release (marked latest); the same version
   #    replaces that release's files with the newer builds and notes which commit they came from.
   #  - pushing a tag v* works too (the same release, from that tag).
+  #  - "Run workflow" on main (Actions tab) rebuilds and republishes without a code change.
   # Test screenshots are not published; only the app files.
   release:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [electron-windows, tauri-windows, android, e2e]
     runs-on: ubuntu-latest
     concurrency: { group: release, cancel-in-progress: false }
