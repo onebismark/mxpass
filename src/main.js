@@ -353,17 +353,11 @@ async function renderUnlock({ name, data, handle, mtime = null, lockedFile = nul
   const pinErr = h('p', { class: 'error-text' });
   let pwPart;
   const pinPart = h('div', { class: 'stack pin-part', hidden: true },
-    h('label', { class: 'field' }, h('span', null, 'PIN'),
-      h('input', {
-        ref: (el) => (pinInput = el), class: 'pin-input', type: 'password', maxlength: 4, autocomplete: 'off', autocapitalize: 'characters',
-        spellcheck: false, inputmode: 'text', 'aria-label': 'PIN', placeholder: '••••',
-        oninput: (e) => {
-          e.target.value = e.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 4);
-          pinErr.textContent = '';
-          if (e.target.value.length === 4) unlockWithPin();
-        },
-        onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); unlockWithPin(); } },
-      })),
+    pinField('PIN', {
+      ref: (el) => (pinInput = el),
+      onType: (v) => { pinErr.textContent = ''; if (v.length === 4) unlockWithPin(); },
+      onEnter: () => unlockWithPin(),
+    }),
     pinErr,
     pinBtn,
     h('button', { type: 'button', class: 'btn ghost wide', onclick: () => showPin(false) }, 'Use master password instead'));
@@ -388,6 +382,7 @@ async function renderUnlock({ name, data, handle, mtime = null, lockedFile = nul
         const e2 = new Error(ex.message); e2.code = 'pin'; throw e2;
       }
       await ready();
+      if (parts.upgraded) setTimeout(() => toast('Your PIN is now case-sensitive: use it exactly as you just typed it', 'ok'), 400);
       try { return await openDatabase(data, E.credentialsFromParts(parts)); } catch (ex) {
         if (ex?.code === 'InvalidKey') {
           await pinMod.remove(key).catch(() => {}); pinMod = null; showPin(false);
@@ -931,19 +926,42 @@ function autoSync() {
 document.addEventListener('visibilitychange', autoSync);
 setInterval(autoSync, 3 * 60000);
 
+/** A 4-character PIN box: letters or numbers, case-sensitive, with show/hide and a Caps Lock warning. */
+function pinField(label, { ref, onType, onEnter } = {}) {
+  let input;
+  const caps = h('p', { class: 'note small caps-warn', hidden: true }, 'Caps Lock is on. PINs are case-sensitive.');
+  const eye = h('button', { type: 'button', class: 'icon-btn inset', title: 'Show PIN', 'aria-label': 'Show PIN', 'aria-pressed': 'false', onclick: () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    eye.setAttribute('aria-pressed', String(show));
+    eye.title = t(show ? 'Hide PIN' : 'Show PIN');
+    eye.setAttribute('aria-label', eye.title);
+    clear(eye).appendChild(icon(show ? 'eyeOff' : 'eye'));
+    input.focus();
+  } }, icon('eye'));
+  const checkCaps = (e) => { if (e.getModifierState) caps.hidden = !e.getModifierState('CapsLock'); };
+  return h('label', { class: 'field' }, h('span', null, label),
+    h('div', { class: 'pin-wrap' },
+      h('input', {
+        ref: (el) => { input = el; ref?.(el); }, class: 'pin-input', type: 'password', maxlength: 4, autocomplete: 'off',
+        autocapitalize: 'off', autocorrect: 'off', spellcheck: false, inputmode: 'text', placeholder: '••••', 'aria-label': label,
+        oninput: (e) => { e.target.value = e.target.value.replace(/[^a-z0-9]/gi, '').slice(0, 4); onType?.(e.target.value); },
+        onkeydown: (e) => { checkCaps(e); if (e.key === 'Enter') { e.preventDefault(); onEnter?.(); } },
+        onkeyup: checkCaps,
+      }),
+      eye),
+    caps);
+}
+
 /** PIN unlock for one vault on this device: set a 4-character PIN, change it, or turn it off. */
 async function pinModal(f = S.file) {
   if (!f?.db) return;
   const pin = await import('./platform/pin.js');
   const on = await pin.has(f.key);
+  const old = on && await pin.isOldStyle(f.key);
   const parts = E.credentialParts(f.db);
   let close, a, b;
   const err = h('p', { class: 'error-text' });
-  const pinField = (label, ref) => h('label', { class: 'field' }, h('span', null, label),
-    h('input', {
-      ref, class: 'pin-input', type: 'password', maxlength: 4, autocomplete: 'off', autocapitalize: 'characters', spellcheck: false,
-      inputmode: 'text', placeholder: '••••', oninput: (e) => { e.target.value = e.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 4); err.textContent = ''; },
-    }));
   const save = h('button', { class: 'btn primary', onclick: async () => {
     const weak = pin.weakPin(a.value);
     if (weak) { err.textContent = t(weak); a.focus(); return; }
@@ -959,10 +977,12 @@ async function pinModal(f = S.file) {
     h('p', { class: 'muted' }, on
       ? `On for ${f.name} on this device. Your master password always works too. You can set a new PIN below.`
       : `Open ${f.name} on this device with a 4-character PIN (letters or numbers) instead of typing your master password. Your master password always works too.`),
+    h('p', { class: 'note small' }, 'Letters are case-sensitive: LORD, lord and Lord are three different PINs.'),
+    old ? h('p', { class: 'note small warn' }, 'This PIN was set before PINs became case-sensitive, so any case works for now. It locks to exactly what you type the next time you unlock with it, or set a new PIN below.') : null,
     h('p', { class: 'note small' }, `After ${pin.MAX_TRIES} wrong PINs in a row, PIN unlock turns itself off and the master password is needed. The PIN only works on this device; anyone who knows it and has this device can open the vault, so don't use your phone's unlock code.`),
     parts.chalResp ? h('p', { class: 'error-text' }, 'This vault uses a YubiKey, which a PIN can\'t replace.') : h('div', { class: 'stack' },
-      pinField(on ? 'New PIN' : 'PIN', (el) => (a = el)),
-      pinField('Type it again', (el) => (b = el)),
+      pinField(on ? 'New PIN' : 'PIN', { ref: (el) => (a = el), onType: () => (err.textContent = ''), onEnter: () => b.focus() }),
+      pinField('Type it again', { ref: (el) => (b = el), onType: () => (err.textContent = ''), onEnter: () => save.click() }),
       err),
     h('div', { class: 'row end wrap' },
       h('button', { class: 'btn', onclick: () => close() }, 'Close'),

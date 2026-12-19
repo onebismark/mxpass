@@ -10,7 +10,7 @@ const ctx = await browser.newContext();
 const page = await ctx.newPage();
 watch(page);
 const P = 'Pin-Vault-Pass-2026!';
-const PIN = 'K7Q2';
+const PIN = 'K7q2'; // mixed case on purpose: PINs are case-sensitive
 
 // Leftovers from the removed fingerprint feature, as an earlier version would have left them
 await page.goto(`${srv.origin}/`);
@@ -62,7 +62,7 @@ const openPinDialog = async () => {
 };
 await openPinDialog();
 const [a, b] = [page.locator('.modal .pin-input').nth(0), page.locator('.modal .pin-input').nth(1)];
-for (const [weak, why] of [['1234', 'simple sequence'], ['7777', 'same character'], ['12', 'exactly 4'], ['0000', 'same character']]) {
+for (const [weak, why] of [['1234', 'simple sequence'], ['7777', 'same character'], ['12', 'exactly 4'], ['0000', 'same character'], ['aAaA', 'same character'], ['aBcD', 'simple sequence']]) {
   await a.fill(weak); await b.fill(weak);
   await page.getByRole('button', { name: 'Turn on' }).click();
   await page.waitForSelector(`.modal .error-text >> text=${why}`);
@@ -70,12 +70,19 @@ for (const [weak, why] of [['1234', 'simple sequence'], ['7777', 'same character
 await a.fill(PIN); await b.fill('K7Q3');
 await page.getByRole('button', { name: 'Turn on' }).click();
 await page.waitForSelector('.modal .error-text >> text=don\'t match');
-await a.fill('k7q2'); // lower case becomes upper case
-if (await a.inputValue() !== PIN) throw new Error('PIN not upper-cased');
+await a.fill('k7q2');
+if (await a.inputValue() !== 'k7q2') throw new Error('PIN case was changed while typing');
+await a.fill(PIN);
+// show / hide
+await page.locator('.modal [aria-label="Show PIN"]').first().click();
+if (await a.getAttribute('type') !== 'text') throw new Error('show PIN did nothing');
+await page.locator('.modal [aria-label="Hide PIN"]').first().click();
+if (await a.getAttribute('type') !== 'password') throw new Error('hide PIN did nothing');
+if (!(await page.locator('.modal').innerText()).includes('three different PINs')) throw new Error('case-sensitivity not explained');
 await b.fill(PIN);
 await page.getByRole('button', { name: 'Turn on' }).click();
 await page.waitForSelector('.toast >> text=PIN unlock is on');
-step('PIN turned on; weak (1234, 7777, 0000), short and mismatched PINs refused');
+step('PIN turned on (case kept as typed); weak (1234, 7777, 0000, aAaA, aBcD), short and mismatched PINs refused; show/hide works');
 
 // What's stored: nothing readable, and the device key can't be read out
 const audit = await page.evaluate(async ([P, PIN]) => {
@@ -93,10 +100,14 @@ step('stored: one sealed record; no password, PIN or entries readable; device ke
 await page.keyboard.press('Control+l');
 await page.waitForSelector('.unlock .pin-part:not([hidden])');
 if (await page.locator('.unlock .pw-part:not([hidden])').count()) throw new Error('password shown alongside the PIN box');
-await page.locator('.unlock .pin-input').pressSequentially('k7q2');
+for (const other of ['k7q2', 'K7Q2']) { // same letters, other case: not the PIN
+  await page.locator('.unlock .pin-input').fill(other);
+  await page.waitForSelector('.unlock .error-text >> text=Wrong PIN');
+}
+await page.locator('.unlock .pin-input').pressSequentially(PIN);
 await page.waitForSelector('.vault');
 if (!(await page.locator('.entry').filter({ hasText: 'Bank' }).count())) throw new Error('entries missing after PIN unlock');
-step('locked vault unlocked with the PIN (types itself in upper case, no button needed)');
+step('PIN is case-sensitive (k7q2 and K7Q2 refused, K7q2 opens), no button needed');
 
 // Master password is one tap away
 await page.keyboard.press('Control+l');
@@ -173,6 +184,51 @@ await page.waitForSelector('.unlock .pw-part:not([hidden])');
 await page.waitForTimeout(400);
 if (await page.locator('.unlock .pin-part:not([hidden])').count()) throw new Error('PIN still offered after Turn off');
 step('PIN changed (old one stops working), then turned off: only the password is offered');
+
+// A PIN saved by the earlier version (before case-sensitivity): any case works once, then it locks to
+// exactly what was typed. (Simulated by setting an all-capitals PIN and removing the record's version.)
+await page.locator('.unlock .pw-wrap input').fill(P);
+await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+await page.waitForSelector('.vault');
+await openPinDialog();
+await page.locator('.modal .pin-input').nth(0).fill('M4X9');
+await page.locator('.modal .pin-input').nth(1).fill('M4X9');
+await page.getByRole('button', { name: 'Turn on' }).click();
+await page.waitForSelector('.modal', { state: 'detached' });
+await page.waitForFunction(() => new Promise((r) => { const q = indexedDB.open('mxpass-pin'); q.onsuccess = () => { const g = q.result.transaction('keys').objectStore('keys').count(); g.onsuccess = () => r(g.result === 1); }; }));
+const changed = await page.evaluate(() => new Promise((resolve, reject) => {
+  const q = indexedDB.open('mxpass-pin');
+  q.onsuccess = () => {
+    const tx = q.result.transaction('keys', 'readwrite');
+    const st = tx.objectStore('keys');
+    let n = 0;
+    st.openCursor().onsuccess = (e) => {
+      const c = e.target.result;
+      if (!c) return;
+      const rec = { ...c.value }; delete rec.v; c.update(rec); n++; c.continue();
+    };
+    tx.oncomplete = () => resolve(n);
+    tx.onerror = () => reject(tx.error);
+  };
+}));
+if (changed !== 1) throw new Error(`expected one PIN record, changed ${changed}`);
+await openPinDialog();
+await page.waitForSelector('.modal >> text=before PINs became case-sensitive');
+await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+await page.keyboard.press('Control+l');
+await page.locator('.unlock .pin-input').fill('m4X9');
+await page.waitForSelector('.vault');
+await page.waitForSelector('.toast >> text=now case-sensitive');
+await page.keyboard.press('Control+l');
+await page.locator('.unlock .pin-input').fill('M4X9');
+await page.waitForSelector('.unlock .error-text >> text=Wrong PIN');
+await page.locator('.unlock .pin-input').fill('m4X9');
+await page.waitForSelector('.vault');
+await openPinDialog();
+await page.getByRole('button', { name: 'Turn off' }).click();
+await page.waitForSelector('.toast >> text=PIN unlock turned off');
+await page.keyboard.press('Control+l');
+step('old (any-case) PIN keeps working once, then locks to exactly what was typed');
 
 // Nothing left of fingerprint unlock in the app
 await page.locator('.unlock .pw-wrap input').fill(P);

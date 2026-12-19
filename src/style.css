@@ -700,6 +700,13 @@ body { overscroll-behavior-y: none; }
 [dir=rtl] .menu-item.checked::after { margin-left: 0; margin-right: auto; }
 
 /* PIN unlock */
-.pin-input { text-align: center; font-size: 1.6rem; letter-spacing: .6em; padding-left: .6em; font-family: var(--mono, ui-monospace, monospace); text-transform: uppercase; }
+.pin-input { text-align: center; font-size: 1.6rem; letter-spacing: .6em; padding-left: 42px !important; font-family: var(--mono, ui-monospace, monospace); }
+.pin-input[type=text] { letter-spacing: .45em; }
+.caps-warn { color: var(--warn, #b7791f); margin: 0; }
+.caps-warn[hidden] { display: none; }
 .pin-part, .pw-part { width: 100%; }
 .pin-part[hidden], .pw-part[hidden] { display: none !important; }
+.pin-wrap { position: relative; }
+.pin-wrap .inset { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); }
+.pin-wrap .pin-input { padding-right: 42px !important; }
+[dir=rtl] .pin-wrap .inset { right: auto; left: 3px; }
