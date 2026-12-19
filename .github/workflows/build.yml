@@ -160,14 +160,54 @@ jobs:
           name: MXPass-Android
           path: MXPass-Android-*.apk
 
+  # Releases page (github.com/onebismark/onebismark-mxpass/releases), kept up to date automatically:
+  #  - every push to main publishes its Android and Windows builds as the release for the version in
+  #    package.json (v1.6.2 …): a new version makes a new release (marked latest); the same version
+  #    replaces that release's files with the newer builds and notes which commit they came from.
+  #  - pushing a tag v* works too (the same release, from that tag).
+  # Test screenshots are not published; only the app files.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [electron-windows, tauri-windows, android, e2e]
     runs-on: ubuntu-latest
+    concurrency: { group: release, cancel-in-progress: false }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: artifacts }
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/**/*
-          generate_release_notes: true
+        with: { path: artifacts, pattern: 'MXPass-*', merge-multiple: true }
+      - name: Publish or update the release
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          SHA=$(git rev-parse --short HEAD)
+          mapfile -t FILES < <(find artifacts -type f \( -name '*.apk' -o -name '*.exe' -o -name '*.msi' -o -name '*.zip' \) | sort)
+          [ ${#FILES[@]} -gt 0 ] || { echo "::error::no app files to publish"; exit 1; }
+          printf 'Publishing %s:\n' "$TAG"; printf '  %s\n' "${FILES[@]}"
+          NOTE="Built from ${SHA} on $(date -u '+%Y-%m-%d %H:%M UTC')."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Same version: swap in the newer files and drop any that this build didn't produce.
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            keep=$(printf '%s\n' "${FILES[@]}" | xargs -n1 basename | sort)
+            gh release view "$TAG" --json assets -q '.assets[].name' | sort | comm -23 - <(echo "$keep") | while read -r old; do
+              [ -n "$old" ] && gh release delete-asset "$TAG" "$old" -y
+            done
+            BODY=$(gh release view "$TAG" --json body -q .body | sed '/^<!-- build -->/,$d')
+            printf '%s\n\n<!-- build -->\n**Latest build:** %s\n' "$BODY" "$NOTE" > notes.md
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            {
+              echo "## MXPass $VERSION"
+              echo
+              echo "- **Android:** \`MXPass-Android-*.apk\` (open it on your phone and allow installing apps from your browser or file manager)."
+              echo "- **Windows:** the small Tauri installer (\`*_x64-setup.exe\` or \`.msi\`), or the larger Electron build."
+              echo "- **Web:** markmix-digital.vercel.app/tools/mxpass"
+              echo
+              echo "<!-- build -->"
+              echo "**Latest build:** $NOTE"
+            } > notes.md
+            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --title "MXPass $VERSION" --notes-file notes.md --latest
+          fi
