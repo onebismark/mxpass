@@ -1,5 +1,6 @@
 // PIN unlock: open a vault on this device with a short PIN (4 letters or numbers) instead of the
 // master password. Optional, per vault, per device; the master password always works too.
+// Letters are case-sensitive: "LORD", "lord" and "Lord" are three different PINs.
 //
 // What's stored (on this device only, nothing is sent anywhere): the vault's master key parts
 // (one-way hashes of the master password / key file, never the password itself), encrypted twice:
@@ -34,16 +35,21 @@ async function tx(mode, fn) {
 const get = (key) => tx('readonly', (s) => s.get(key));
 const put = (rec) => tx('readwrite', (s) => s.put(rec));
 
-/** Upper-cases and removes spaces; returns null unless it's exactly 4 letters/numbers. */
+// Records saved before PINs became case-sensitive (no `v`) were derived from the upper-cased PIN.
+const VERSION = 2;
+
+/** Removes spaces and keeps the case; returns null unless it's exactly 4 letters/numbers. */
 export function normalizePin(pin) {
-  const p = String(pin ?? '').replace(/\s+/g, '').toUpperCase();
-  return /^[A-Z0-9]{4}$/.test(p) ? p : null;
+  const p = String(pin ?? '').replace(/\s+/g, '');
+  return /^[A-Za-z0-9]{4}$/.test(p) ? p : null;
 }
 
 /** Rejects PINs that are too easy to guess. Returns a reason, or null when it's fine. */
 export function weakPin(pin) {
-  const p = normalizePin(pin);
-  if (!p) return 'Use exactly 4 letters or numbers.';
+  const exact = normalizePin(pin);
+  if (!exact) return 'Use exactly 4 letters or numbers.';
+  // Judged ignoring case: aAaA and AbCd are as easy to guess as AAAA and ABCD.
+  const p = exact.toUpperCase();
   if (/^(.)\1{3}$/.test(p)) return 'Don\'t use the same character four times.';
   const codes = [...p].map((c) => c.charCodeAt(0));
   const step = codes[1] - codes[0];
@@ -87,7 +93,13 @@ export async function enable(key, name, secrets, pin) {
   const inner = await enc(await pinKey(p, salt), iv1, plain);
   const deviceKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const sealed = await enc(deviceKey, iv2, inner);
-  await put({ key, name, salt, iv1, iv2, sealed, deviceKey, tries: 0, created: Date.now() });
+  await put({ v: VERSION, key, name, salt, iv1, iv2, sealed, deviceKey, tries: 0, created: Date.now() });
+}
+
+/** True when this vault's PIN was set before PINs became case-sensitive. */
+export async function isOldStyle(key) {
+  const r = await get(key).catch(() => null);
+  return !!r && r.v !== VERSION;
 }
 
 /** PIN → the vault's master key parts { pw, kf }. Counts wrong tries and turns itself off after too many. */
@@ -97,9 +109,10 @@ export async function unlock(key, pin) {
   const p = normalizePin(pin);
   if (!p) throw new Error('Enter your 4-character PIN.');
   const inner = await dec(r.deviceKey, r.iv2, r.sealed);
+  const old = r.v !== VERSION;
   let plain;
   try {
-    plain = await dec(await pinKey(p, r.salt), r.iv1, inner);
+    plain = await dec(await pinKey(old ? p.toUpperCase() : p, r.salt), r.iv1, inner);
   } catch {
     const tries = (r.tries || 0) + 1;
     if (tries >= MAX_TRIES) {
@@ -114,9 +127,14 @@ export async function unlock(key, pin) {
     e.code = 'pin-wrong';
     throw e;
   }
-  if (r.tries) await put({ ...r, tries: 0 });
   const j = JSON.parse(new TextDecoder().decode(plain));
-  return { pw: j.pw ? new Uint8Array(j.pw) : null, kf: j.kf ? new Uint8Array(j.kf) : null };
+  const parts = { pw: j.pw ? new Uint8Array(j.pw) : null, kf: j.kf ? new Uint8Array(j.kf) : null };
+  if (old) {
+    // Saved before PINs were case-sensitive: from now on the PIN is exactly what was just typed.
+    await enable(key, r.name, parts, p);
+    parts.upgraded = true;
+  } else if (r.tries) await put({ ...r, tries: 0 });
+  return parts;
 }
 
 export const remove = (key) => tx('readwrite', (s) => s.delete(key));
