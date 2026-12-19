@@ -168,7 +168,13 @@ The web app works fully client-side. In Chrome and Edge it saves straight back t
 
 ## Releases
 
-Push a tag such as `v1.0.0`. The workflow builds the Electron and Tauri Windows apps and attaches them to a GitHub Release.
+Download the apps from **https://github.com/onebismark/onebismark-mxpass/releases**: the Android APK, the Windows installers (small Tauri `.exe` / `.msi`, or the larger Electron build) and a zip of the web app.
+
+The page updates itself. Every push to `main` builds everything and publishes it as the release for the version in `package.json`:
+- a **new version** (bump `package.json`, `src/ui/common.js` `VERSION`, `src-tauri/tauri.conf.json` and the two `Cargo.toml` files) creates a new release, marked latest;
+- the **same version** replaces that release's files with the newer builds, and its notes say which commit they came from.
+
+Pushing a tag such as `v1.7.0` works too. Android builds install over earlier ones only when they are signed with the same key: set the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` secrets (see the Android job in `.github/workflows/build.yml`).
 
 ---
 
