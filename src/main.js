@@ -15,6 +15,7 @@ import { generatePassphrase, ensureWords } from './core/generator.js';
 import * as storage from './platform/storage.js';
 import * as recent from './platform/recent.js';
 import * as offline from './platform/offline.js';
+import * as updates from './platform/updates.js';
 import * as session from './platform/session.js';
 import * as device from './platform/devicestore.js';
 import * as cloud from './platform/cloud.js';
@@ -76,6 +77,7 @@ function netPills() {
       offline.applyUpdate();
     } }, icon('refresh', 13), 'Update ready: reload') : null,
     st.canInstall ? h('button', { class: 'pill', title: 'Install MXPass as an app on this device', onclick: () => offline.install() }, icon('download', 13), 'Install app') : null,
+    updates.state.available ? h('button', { class: 'pill update', title: 'A new version of MXPass is out', onclick: () => import('./ui/dialogs.js').then((d) => d.updateModal()) }, icon('download', 13), `Update to ${updates.state.latest.version}`) : null,
   ];
 }
 function renderNetPills() {
@@ -145,12 +147,13 @@ async function renderWelcome() {
             h('button', { class: 'btn big', title: 'Explore MXPass with a sample vault (password: demo)', onclick: openDemo }, icon('play'), 'Demo'))),
         listBox,
         h('div', { class: 'net-row', ref: (el) => (welcomeNet = el) }),
+        updates.asked() ? null : h('div', { ref: (el) => import('./ui/dialogs.js').then((d) => put(el, d.updatesAskCard())) }),
         h('ul', { class: 'facts' },
           h('li', null, icon('shield', 16), 'KeePass .kdbx and .kdb files, plus KeePass XML and CSV import. Works with KeePass, KeePassXC and KeePassDX'),
           h('li', null, icon('database', 16), 'Keep vaults on this device: encrypted in your browser, never on a server'),
           cloud.enabled()
             ? h('li', null, icon('cloud', 16), 'Cloud storage is on: only the encrypted vault file goes to the accounts you connect. No tracking')
-            : h('li', null, icon('lock', 16), 'No accounts, no tracking. The app is blocked from the network (cloud storage is optional and off)'))),
+            : h('li', null, icon('lock', 16), 'No accounts, no tracking. Your vaults never touch the network (cloud storage is optional and off)'))),
       footer()));
   renderNetPills();
   renderVaultList(listBox);
@@ -1198,6 +1201,9 @@ if ('launchQueue' in window) {
 
 // Offline support for the hosted web app (no-op in desktop builds).
 offline.init({ notify: toast });
+actions.feedback = () => import('./ui/dialogs.js').then((d) => d.feedbackModal());
+updates.onChange(() => renderNetPills());
+updates.start();
 offline.onChange(renderNetPills);
 
 // App shortcuts from the installed app's menu (?action=new | generator | open).

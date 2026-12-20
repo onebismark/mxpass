@@ -2,7 +2,8 @@
 //  - renderer is sandboxed, context-isolated, no Node integration
 //  - a small, validated IPC surface (open/save/saveAs, recent list, openExternal)
 //  - no navigation, no new windows, all permission requests denied except clipboard writes
-//  - strict CSP header on every response; no network requests are made by the app
+//  - strict CSP header on every response; the only network address allowed is lordbismark.me/api/mxpass/
+//    (update checks the user turned on, and feedback they send)
 //  - atomic file writes (temp file + rename) so a crash can never corrupt a vault
 const { app, BrowserWindow, ipcMain, dialog, shell, session, Menu } = require('electron');
 const path = require('node:path');
@@ -15,7 +16,7 @@ const CSP = [
   "style-src 'self'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
-  "connect-src 'self'",
+  "connect-src 'self' https://lordbismark.me",
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",
@@ -92,9 +93,10 @@ app.whenReady().then(() => {
   ses.webRequest.onHeadersReceived((details, cb) => {
     cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [CSP], 'X-Content-Type-Options': ['nosniff'] } });
   });
-  // Block every outbound network request: the app is file:// only.
+  // Block every outbound network request except MXPass's own update check / feedback address.
   ses.webRequest.onBeforeRequest((details, cb) => {
-    const ok = details.url.startsWith('file://') || details.url.startsWith('devtools://') || details.url.startsWith('data:') || details.url.startsWith('blob:');
+    const ok = details.url.startsWith('file://') || details.url.startsWith('devtools://') || details.url.startsWith('data:') || details.url.startsWith('blob:')
+      || details.url.startsWith('https://lordbismark.me/api/mxpass/');
     cb({ cancel: !ok });
   });
   ses.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));

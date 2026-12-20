@@ -18,6 +18,7 @@ import { allTemplates, templatesGroup, ensureTemplatesGroup } from '../core/temp
 import { isKdb, convertKdb, sniffFile } from '../core/kdb-detect.js';
 import * as storage from '../platform/storage.js';
 import * as recent from '../platform/recent.js';
+import * as updates from '../platform/updates.js';
 import * as offline from '../platform/offline.js';
 import { isAndroidApp } from '../platform/android.js';
 
@@ -216,6 +217,7 @@ export function settingsModal() {
     recent.supported ? chk('rememberRecent', 'Remember recently opened files (file locations only)', (on) => recent.setEnabled(on)) : null,
     isAndroidApp ? h('div', { class: 'stack', ref: (el) => import('./androidui.js').then((m) => put(el, m.autofillSection(chk))) }) : null,
     isAndroidApp ? null : h('div', { class: 'stack', ref: (el) => import('./cloudui.js').then((m) => put(el, m.cloudSettingsSection())) }),
+    updatesSection(),
     offline.state.supported ? [
       h('h3', { class: 'sec-title' }, 'Offline app'),
       h('p', { class: 'muted small' }, offline.state.ready
@@ -260,12 +262,17 @@ export function aboutModal() {
     h('ul', { class: 'facts' },
       h('li', null, S.settings.cloud
         ? 'Cloud storage is on: a separate connector page reaches only the cloud accounts you connected, and only with the encrypted vault file. The vault app itself stays blocked from the network.'
-        : 'Fully offline. The app never contacts a server, and its Content Security Policy blocks connections to any outside address. Optional cloud storage is off.'),
+        : 'Offline. Your vaults never leave your device, and the Content Security Policy blocks every outside address except lordbismark.me, used only for update checks you turned on and feedback you send.'),
       h('li', null, 'Opens KeePass KDBX 3.1 / 4.x and KeePass 1.x (.kdb) files, and saves KDBX 4, the same format KeePass, KeePassXC and KeePassDX use.'),
       h('li', null, 'Argon2id / Argon2d / AES-KDF, ChaCha20 or AES-256, HMAC-SHA256 integrity.'),
       h('li', null, 'Passwords stay XOR-protected in memory, the clipboard auto-clears, and the vault auto-locks.'),
-      h('li', null, 'No telemetry, accounts or analytics. After it loads, the app is blocked from making any network request at all.'),
+      h('li', null, S.settings.updateCheck === true
+        ? 'Update checks are on: once a day MXPass sends lordbismark.me only its version and platform. No accounts, no IDs, no tracking.'
+        : 'No accounts, IDs or tracking. Update checks are off, so MXPass makes no network requests unless you send feedback.'),
       h('li', null, 'Works offline: the app is cached on your device; your vault files are never cached, copied or uploaded.')),
+    h('div', { class: 'row gap wrap' },
+      h('button', { class: 'btn small', onclick: () => feedbackModal() }, icon('chat', 14), 'Send feedback…'),
+      h('button', { class: 'btn small', onclick: () => storage.openExternal('https://github.com/onebismark/onebismark-mxpass') }, icon('link', 14), 'Source code')),
     h('p', { class: 'muted small' }, 'Open-source components: kdbxweb, hash-wasm, aes-js, jsQR, qrcode-generator, EFF wordlist.')));
 }
 
@@ -805,4 +812,103 @@ export function shortcutsModal() {
     ['Drag', 'Move entries and groups, also between open vaults'], ['Right-click a tag', 'Rename or remove it everywhere'], ['?', 'This list'], ['Esc', 'Close dialog'],
   ];
   modal('Keyboard shortcuts', h('table', { class: 'kbd-table' }, h('tbody', null, rows.map(([k, d]) => h('tr', null, h('td', null, h('span', { class: 'kbd' }, k)), h('td', null, d))))));
+}
+
+// ---------- updates & feedback ----------
+// Both talk only to lordbismark.me (see platform/updates.js for exactly what is sent).
+export function updatesSection() {
+  const status = h('p', { class: 'muted small', 'aria-live': 'polite' });
+  const show = () => {
+    const st = updates.state;
+    status.textContent = st.checking ? t('Checking…')
+      : st.error ? t(`Couldn't check: ${st.error}`)
+      : st.available ? t(`MXPass ${st.latest.version} is available.`)
+      : st.latest ? t(`You have the newest version (${VERSION}).`) : '';
+  };
+  const off = updates.onChange(show);
+  show();
+  const box = h('div', { class: 'stack' },
+    h('h3', { class: 'sec-title' }, 'Updates & feedback'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.settings.updateCheck === true, onchange: (e) => updates.setEnabled(e.target.checked) }),
+      updates.PLATFORM === 'web' ? 'Help count MXPass users (once a day)' : 'Check for updates (once a day)'),
+    h('small', { class: 'muted' }, updates.PLATFORM === 'web'
+      ? 'The web version updates itself. With this on, MXPass tells lordbismark.me once a day only its version and that it is the web version, so Markmix Digital can count users. Nothing about you or your vaults.'
+      : 'Asks lordbismark.me for the newest version, sending only the app version and platform (for example "1.6.2, Android"). That also lets Markmix Digital count users, anonymously. Nothing about you or your vaults is sent.'),
+    h('div', { class: 'row gap wrap' },
+      h('button', { class: 'btn small', onclick: async () => { await updates.check({ manual: true }); if (updates.state.available) updateModal(); } }, icon('refresh', 14), 'Check now'),
+      updates.state.available ? h('button', { class: 'btn small primary', onclick: () => updateModal() }, icon('download', 14), `Get ${updates.state.latest.version}`) : null,
+      h('button', { class: 'btn small', onclick: () => feedbackModal() }, icon('chat', 14), 'Send feedback…')),
+    status);
+  new MutationObserver((_, obs) => { if (!box.isConnected) { off(); obs.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+  return box;
+}
+
+/** One-time question on the start screen: check for updates? */
+export function updatesAskCard(onDone) {
+  const web = updates.PLATFORM === 'web';
+  const card = h('div', { class: 'ask-card', role: 'region', 'aria-label': 'Update checks' },
+    h('p', null, h('strong', null, web ? 'Help Markmix Digital count MXPass users?' : 'Get told when a new version is out?')),
+    h('p', { class: 'muted small' }, web
+      ? 'Once a day MXPass would send lordbismark.me only its version number. No ID, nothing about you or your vaults. You can change this in Settings.'
+      : 'Once a day MXPass would ask lordbismark.me for the newest version, sending only its version and platform. That also counts users, anonymously. Nothing about you or your vaults. You can change this in Settings.'),
+    h('div', { class: 'row gap wrap' },
+      h('button', { class: 'btn small primary', onclick: () => { updates.setEnabled(true); card.remove(); onDone?.(true); } }, web ? 'Yes, count me' : 'Yes, check for updates'),
+      h('button', { class: 'btn small', onclick: () => { updates.setEnabled(false); card.remove(); onDone?.(false); } }, 'No thanks')));
+  return card;
+}
+
+export function updateModal() {
+  const rel = updates.state.latest;
+  if (!rel) return;
+  const url = updates.downloadUrl(rel);
+  modal(`MXPass ${rel.version} is available`, h('div', { class: 'stack' },
+    h('p', null, t(`You have ${VERSION}.`), ' ', updates.PLATFORM === 'android'
+      ? 'Download the new APK and open it: Android installs it over this one, and your vaults stay as they are.'
+      : 'Download the new installer and run it: it replaces this version, and your vaults stay as they are.'),
+    rel.notes ? h('div', { class: 'release-notes' }, h('pre', { class: 'notes-text' }, rel.notes)) : null,
+    S.files.some((f) => f.dirty) ? h('p', { class: 'warn-text' }, 'Save your open vaults before installing.') : null,
+    h('div', { class: 'row gap wrap end' },
+      h('button', { class: 'btn', onclick: () => storage.openExternal(rel.url) }, 'What\'s new'),
+      h('button', { class: 'btn primary', onclick: () => { storage.openExternal(url); closeModal(); } }, icon('download', 16), 'Download'))));
+}
+
+export function feedbackModal() {
+  let kind = 'feedback', sending = false;
+  const err = h('p', { class: 'error-text', role: 'alert' });
+  const msg = h('textarea', { rows: 6, maxlength: 5000, required: true, placeholder: t('What would you like to tell us?') });
+  const name = h('input', { type: 'text', maxlength: 120, autocomplete: 'name' });
+  const email = h('input', { type: 'email', maxlength: 254, autocomplete: 'email', inputmode: 'email' });
+  const appInfo = h('input', { type: 'checkbox', checked: true });
+  const hp = h('input', { type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off', class: 'hp', 'aria-hidden': 'true' });
+  const sendBtn = h('button', { class: 'btn primary', type: 'submit' }, icon('chat', 16), 'Send');
+  const form = h('form', { class: 'stack', onsubmit: async (e) => {
+    e.preventDefault();
+    if (sending) return;
+    err.textContent = '';
+    const text = msg.value.trim();
+    if (text.length < 3) return (err.textContent = t('Please write a message.'));
+    if (/(password|pass|pwd|pin)\s*[:=]\s*\S{6,}/i.test(text) && !(await confirmBox('This looks like a password', 'Never send passwords. Markmix Digital will never ask for one. Send anyway?', 'Send anyway'))) return;
+    if (hp.value) { closeModal(); return; }
+    sending = true; sendBtn.disabled = true; sendBtn.lastChild.textContent = t('Sending…');
+    try {
+      await updates.sendFeedback({ kind, message: text, name: name.value.trim(), email: email.value.trim(), includeApp: appInfo.checked });
+      closeModal();
+      toast(email.value.trim() ? 'Thank you! Your message was sent. You\'ll get a reply by email.' : 'Thank you! Your message was sent.', 'ok');
+    } catch (ex) {
+      err.textContent = navigator.onLine === false ? t('You are offline. Connect and try again, or email hello@lordbismark.me.') : t(`${ex.message || ex} You can also email hello@lordbismark.me.`);
+    } finally { sending = false; sendBtn.disabled = false; sendBtn.lastChild.textContent = t('Send'); }
+  } },
+    h('p', { class: 'muted small' }, 'Questions, problems, ideas: this goes straight to Markmix Digital (hello@lordbismark.me). Never include passwords or vault contents.'),
+    h('div', { class: 'seg wrap', role: 'radiogroup', 'aria-label': 'Type of message' }, updates.KINDS.map(([v, l]) => h('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(v === kind), class: `seg-btn${v === kind ? ' on' : ''}`,
+      onclick: (e) => { kind = v; for (const b of e.currentTarget.parentNode.children) { const on = b === e.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); } },
+    }, l))),
+    h('label', { class: 'field' }, h('span', null, 'Message'), msg),
+    h('div', { class: 'grid2' },
+      h('label', { class: 'field' }, h('span', null, 'Your name (optional)'), name),
+      h('label', { class: 'field' }, h('span', null, 'Email for a reply (optional)'), email)),
+    h('label', { class: 'check' }, appInfo, t(`Include the app version and platform (MXPass ${VERSION}, ${{ web: 'Web', android: 'Android', windows: 'Windows' }[updates.PLATFORM]})`)),
+    hp, err,
+    h('div', { class: 'row gap end' }, h('button', { class: 'btn', type: 'button', onclick: closeModal }, 'Cancel'), sendBtn));
+  modal('Send feedback', form, { wide: true });
 }

@@ -152,6 +152,7 @@ jobs:
           need 'digital.markmix.mxandroid.MxAutofillService' "$MAN"
           need 'android.permission.BIND_AUTOFILL_SERVICE' "$MAN"
           need 'digital.markmix.mxandroid.AutofillPickActivity' "$MAN"
+          need 'android.permission.INTERNET' "$MAN"
           need 'lib/arm64-v8a/.*\.so' "$(unzip -l "$OUT")"
           echo "APK checks passed: autofill service, fill picker and app files present"
           rm -f release.jks

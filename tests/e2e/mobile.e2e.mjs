@@ -62,7 +62,7 @@ await ctx.close();
 await pick(page, { name: 'Passwords.kdbx.bin', mimeType: 'application/octet-stream', buffer: VAULT });
 await page.waitForSelector('.unlock');
 if (!(await page.locator('.file-pill').textContent()).includes('Passwords.kdbx')) throw new Error('bin name');
-await page.getByRole('button', { name: 'Back' }).click();
+await page.getByRole('button', { name: 'Back', exact: true }).click();
 await pick(page, { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello world') });
 await page.waitForSelector(".toast >> text=isn't a KeePass database");
 step('"Passwords.kdbx.bin" opens; a random file gets a clear message');

@@ -4,6 +4,8 @@
     <!-- No storage, contacts or other personal-data permissions: MXPass only reads the files you pick. -->
     <!-- Lets the fill picker come back to the front right after you unlock MXPass. -->
     <uses-permission android:name="android.permission.REORDER_TASKS" />
+    <!-- Only for the optional update check (version + platform) and feedback you send, to lordbismark.me. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application>
         <!-- Fills logins into other apps and browsers. Only active after the user picks MXPass in
              Android Settings → Passwords / Autofill service. Holds nothing while the vault is locked. -->
