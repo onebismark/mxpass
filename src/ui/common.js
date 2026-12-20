@@ -5,7 +5,7 @@ import { t } from '../i18n/i18n.js';
 import { strength } from '../core/strength.js';
 import { glyphFor } from '../core/icons.js';
 
-export const VERSION = '1.6.2';
+export const VERSION = '1.7.0';
 
 // ---------- settings (non-secret, stored locally) ----------
 export const DEFAULT_SETTINGS = {
@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   rememberKeyFiles: false,
   lang: 'auto', // interface language (auto = from the browser)
   breachCheck: false, // optional: check passwords against Have I Been Pwned (k-anonymity)
+  updateCheck: null, // null = not asked yet; true = check lordbismark.me once a day (version + platform only)
   cloud: false, // optional cloud storage (Dropbox, Google Drive, OneDrive, WebDAV); off = no network at all
   maskPasswords: true, showUsernames: true, markdownNotes: true, tableView: false, showSubgroups: false, fontSize: 'normal',
   sort: 'title', sortDesc: false,
@@ -272,7 +273,8 @@ export function strengthMeter() {
 
 export function footer() {
   const mark = h('img', { class: 'credit-mark', src: markmixUrl, width: '16', height: '16', alt: '' });
-  return h('div', { class: 'credit' }, `MXPass v${VERSION} · Made by `, mark, h('strong', null, 'Markmix Digital'));
+  return h('div', { class: 'credit' }, `MXPass v${VERSION} · Made by `, mark, h('strong', null, 'Markmix Digital'),
+    ' · ', h('button', { class: 'link-btn', type: 'button', onclick: () => actions.feedback?.() }, t('Send feedback')));
 }
 
 export function put(el, ...kids) {

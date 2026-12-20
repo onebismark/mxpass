@@ -1019,6 +1019,7 @@ function menuButton() {
         h('hr')),
       item('Settings…', settingsModal, 'gear'),
       item('Keyboard shortcuts', shortcutsModal, 'info', '?'),
+      item('Send feedback…', () => actions.feedback(), 'chat'),
       item('About MXPass', aboutModal, 'info'),
       h('hr'),
       item('Lock all', () => actions.lock(), 'lock', 'Ctrl+L'),

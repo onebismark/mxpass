@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 
-// Strict CSP for production builds. No outside hosts: connect-src is limited to the app's own origin.
+// Strict CSP for production builds. The only outside address is lordbismark.me (Markmix Digital's server),
+// used only for update checks the user turned on and feedback they send (see src/platform/updates.js).
 // 'wasm-unsafe-eval' is needed only to compile the bundled Argon2 WebAssembly.
 export const CSP = [
   "default-src 'none'",
@@ -12,7 +13,7 @@ export const CSP = [
   "style-src 'self'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
-  "connect-src 'none'", // the app makes no network requests at all
+  "connect-src https://lordbismark.me", // nothing else; vault data never goes anywhere
   // The only frame is the optional cloud connector (same origin). While cloud storage is off the app
   // adds frame-src 'none' at startup, so nothing on the page can reach the network.
   "frame-src 'self'",

@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-mxandroid"
-version = "1.6.2"
+version = "1.7.0"
 description = "MXPass Android bridge: device files (Storage Access Framework), autofill service"
 edition = "2021"
 publish = false

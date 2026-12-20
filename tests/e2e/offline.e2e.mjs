@@ -18,7 +18,7 @@ await page.addInitScript(() => {
 });
 const URL0 = `${srv.origin}/`;
 const res = await page.goto(URL0);
-console.log('CSP connect-src:', /connect-src 'none'/.test(res.headers()['content-security-policy']));
+console.log('CSP connect-src:', /connect-src https:\/\/lordbismark.me/.test(res.headers()['content-security-policy']));
 console.log('standalone (no site nav):', (await page.locator('.site-nav').count()) === 0, '| MXPass welcome:', await page.locator('.welcome-card h1').textContent());
 await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 20000 });
 await page.waitForSelector('.pill.ok', { timeout: 10000 });
