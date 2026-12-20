@@ -272,7 +272,7 @@ export function aboutModal() {
       h('li', null, 'Works offline: the app is cached on your device; your vault files are never cached, copied or uploaded.')),
     h('div', { class: 'row gap wrap' },
       h('button', { class: 'btn small', onclick: () => feedbackModal() }, icon('chat', 14), 'Send feedback…'),
-      h('button', { class: 'btn small', onclick: () => storage.openExternal('https://github.com/onebismark/onebismark-mxpass') }, icon('link', 14), 'Source code')),
+      h('button', { class: 'btn small', onclick: () => storage.openExternal('https://github.com/onebismark/mxpass') }, icon('link', 14), 'Source code')),
     h('p', { class: 'muted small' }, 'Open-source components: kdbxweb, hash-wasm, aes-js, jsQR, qrcode-generator, EFF wordlist.')));
 }
 
