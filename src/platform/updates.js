@@ -55,12 +55,13 @@ export async function check({ manual = false } = {}) {
   const count = S.settings.updateCheck === true && !counted;
   const first = count && !ls.get('mxpass.installCounted');
   const q = new URLSearchParams({ platform: PLATFORM, v: VERSION, count: count ? '1' : '0', new: first ? '1' : '0' });
+  // Marked before sending, so closing MXPass mid-request can never count the same install twice.
+  if (count) { ls.set('mxpass.updateDay', today); if (first) ls.set('mxpass.installCounted', '1'); }
   state.checking = true; state.error = ''; emit();
   try {
     const res = await fetch(`${API}/latest?${q}`, { credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
     if (!res.ok) throw new Error(`The update server answered ${res.status}`);
     const rel = await res.json();
-    if (count) { ls.set('mxpass.updateDay', today); if (first) ls.set('mxpass.installCounted', '1'); }
     state.latest = rel;
     // The web version updates itself (service worker); the apps need a new download.
     state.available = PLATFORM !== 'web' && newer(rel.version, VERSION);
