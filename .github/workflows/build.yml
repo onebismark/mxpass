@@ -161,7 +161,7 @@ jobs:
           name: MXPass-Android
           path: MXPass-Android-*.apk
 
-  # Releases page (github.com/onebismark/onebismark-mxpass/releases), kept up to date automatically:
+  # Releases page (github.com/onebismark/mxpass/releases), kept up to date automatically:
   #  - every push to main publishes its Android and Windows builds as the release for the version in
   #    package.json (v1.6.2 …): a new version makes a new release (marked latest); the same version
   #    replaces that release's files with the newer builds and notes which commit they came from.

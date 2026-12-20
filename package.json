@@ -39,7 +39,7 @@
     "vite": "^8.4.0"
   },
   "type": "module",
-  "homepage": "https://github.com/onebismark/onebismark-mxpass",
+  "homepage": "https://github.com/onebismark/mxpass",
   "build": {
     "appId": "digital.markmix.mxpass",
     "productName": "MXPass",

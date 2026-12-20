@@ -13,7 +13,7 @@ import { S, storeSettings, VERSION } from '../ui/common.js';
 import { isAndroid, isDesktop } from './storage.js';
 
 export const API = 'https://lordbismark.me/api/mxpass';
-export const RELEASES = 'https://github.com/onebismark/onebismark-mxpass/releases/latest';
+export const RELEASES = 'https://github.com/onebismark/mxpass/releases/latest';
 export const PLATFORM = isAndroid ? 'android' : isDesktop ? 'windows' : 'web';
 const ELECTRON = !!window.mxpassNative;
 
