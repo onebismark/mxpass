@@ -41,6 +41,7 @@ export const CLOUD_CSP = [
 //   tauri    → desktop (Tauri sets its own CSP), no service worker
 //   site     → https://markmix-digital.vercel.app/tools/mxpass (MXPass's home on the web) (absolute paths, SW scoped to /tools/mxpass)
 const SITE_BASE = '/tools/mxpass/';
+const CANONICAL = 'https://markmix-digital.vercel.app/tools/mxpass';
 const SITE_PAGE = '/tools/mxpass';
 
 function targetFor(mode) {
@@ -62,6 +63,9 @@ function securityPlugin(isTauri, t) {
       if (preload) html = html.replace('</title>', `</title>\n    ${preload}`);
       // Tauri sets its own (stricter, IPC-aware) CSP from tauri.conf.json.
       if (isTauri) return html;
+      // MXPass works at markmix-digital.vercel.app/tools/mxpass and at mxpass.vercel.app. Search engines
+      // are told the Markmix address is the main copy, so the two don't compete as duplicates.
+      html = html.replace('</title>', `</title>\n    <link rel="canonical" href="${CANONICAL}" />`);
       return html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`);
     },
     generateBundle(_, bundle) {

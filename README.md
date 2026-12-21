@@ -160,7 +160,7 @@ npx tauri build      # Tauri installer (on Windows, needs Rust)
 
 ## Deploy the web app to Vercel
 
-MXPass's one home on the web is **https://markmix-digital.vercel.app/tools/mxpass** (see below). This repo's own Vercel project (onebismark-mxpass.vercel.app) no longer serves the app: `vercel.json` publishes `moved-site/`, a small page that lets anyone with vaults saved in their browser at the old address download them, clears the old offline copy, and sends people to the new address. You can delete that Vercel project once nobody uses the old address. To run the app yourself, `npm run build` and serve `dist/` from any static host.
+MXPass works at two addresses: **https://markmix-digital.vercel.app/tools/mxpass** (its main home, see below) and **https://mxpass.vercel.app**, this repo's own Vercel project (`npm run build`, served from `dist/` with the headers in `vercel.json`). Both pages tell search engines the Markmix address is the main copy, so they don't compete. Each address keeps its own saved settings and offline copy in the browser, because browsers keep sites apart; vaults themselves are files, so either address opens them. To run the app yourself, `npm run build` and serve `dist/` from any static host.
 
 The web app works fully client-side. In Chrome and Edge it saves straight back to your `.kdbx` file. Firefox and Safari don't support that, so they download an encrypted copy on each save.
 
