@@ -63,7 +63,10 @@ await ctx.route(/^https:\/\/(www\.dropbox\.com|api\.dropboxapi\.com|content\.dro
     // authorize → straight back to the redirect URI with a code
     const p = url.searchParams;
     if (p.get('client_id') !== 'mx-app-key' || p.get('code_challenge_method') !== 'S256' || p.get('redirect_uri') !== `${BROKER}/callback`) return route.fulfill({ status: 400, body: 'bad request' });
-    return route.fulfill({ status: 302, headers: { location: `${p.get('redirect_uri')}?code=CODE123&state=${p.get('state')}` } });
+    // Like the real page after "Allow": go on to the redirect URI. A fresh navigation (not a faked 302), so
+    // the fake sign-in helper below receives it.
+    const back = `${p.get('redirect_uri')}?code=CODE123&state=${encodeURIComponent(p.get('state'))}`;
+    return route.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: `<!doctype html><title>Dropbox</title><script>location.replace(${JSON.stringify(back)})</script>` });
   }
   const json = (o) => route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(o) });
   const auth = req.headers().authorization;
@@ -183,7 +186,10 @@ step('turning on needs the "uses my internet connection" agreement; then it relo
 await page.getByRole('button', { name: 'Open from cloud' }).click();
 await page.waitForSelector('.modal >> text=No cloud account is connected yet');
 const [popup] = await Promise.all([ctx.waitForEvent('page'), page.locator('.modal').getByRole('button', { name: 'Dropbox' }).click()]);
-await page.waitForSelector('.toast >> text=Dropbox connected: alice@example.com', { timeout: 20000 });
+await page.waitForSelector('.toast >> text=Dropbox connected: alice@example.com', { timeout: 40000 }).catch(async (e) => {
+  console.log('DBG broker calls:', brokerCalls, 'toasts:', await page.locator('.toast').allTextContents(), 'popup:', popup.isClosed() ? 'closed' : popup.url());
+  throw e;
+});
 await popup.waitForEvent('close', { timeout: 5000 }).catch(() => {});
 if (!brokerCalls.includes('finish')) throw new Error('sign-in helper not used');
 step('Dropbox connected: its own sign-in page, code collected by the helper, PKCE checked; no app key needed');

@@ -23,7 +23,9 @@ await app.evaluate(({ dialog }, out) => {
 
 const win = await app.firstWindow();
 const errors = [];
-const isProbe = (t) => t.includes('example.com');
+// example.com: the blocked-network probe. 404s: the live sign-in helper's service list, which the cloud
+// settings ask for (the WebDAV part of this test doesn't need it).
+const isProbe = (t) => t.includes('example.com') || /status of 404/.test(t);
 win.on('pageerror', (e) => errors.push(String(e)));
 win.on('console', (m) => { if (m.type() === 'error' && !isProbe(m.text())) errors.push(m.text()); });
 await win.waitForSelector('.welcome-card h1');
