@@ -141,7 +141,7 @@ async function renderWelcome() {
         h('div', { class: 'welcome-actions' },
           haveOpen ? h('button', { class: 'btn primary big', onclick: () => renderVault(app) }, icon('back'), `Back to ${S.files.length > 1 ? 'your vaults' : S.files[0].name}`) : null,
           h('button', { class: `btn ${haveOpen ? '' : 'primary '}big`, onclick: openFlow }, icon('open'), 'Open file'),
-          cloud.enabled() ? h('button', { class: 'btn big', onclick: openCloudFlow }, icon('cloud'), 'Open from cloud') : null,
+          cloud.cloudAvailable() ? h('button', { class: 'btn big', onclick: openCloudFlow }, icon('cloud'), 'Open from cloud') : null,
           h('div', { class: 'row gap two' },
             h('button', { class: 'btn big', onclick: () => createFlow() }, icon('plus'), 'New'),
             h('button', { class: 'btn big', title: 'Explore MXPass with a sample vault (password: demo)', onclick: openDemo }, icon('play'), 'Demo'))),
@@ -152,8 +152,8 @@ async function renderWelcome() {
           h('li', null, icon('shield', 16), 'KeePass .kdbx and .kdb files, plus KeePass XML and CSV import. Works with KeePass, KeePassXC and KeePassDX'),
           h('li', null, icon('database', 16), 'Keep vaults on this device: encrypted in your browser, never on a server'),
           cloud.enabled()
-            ? h('li', null, icon('cloud', 16), 'Cloud storage is on: only the encrypted vault file goes to the accounts you connect. No tracking')
-            : h('li', null, icon('lock', 16), 'No accounts, no tracking. Your vaults never touch the network (cloud storage is optional and off)'))),
+            ? h('li', null, icon('cloud', 16), 'Cloud sync is on: only the encrypted vault file goes to the accounts you connect. No tracking')
+            : h('li', null, icon('lock', 16), 'No accounts, no tracking. Your vaults never touch the network (cloud sync is optional and off)'))),
       footer()));
   renderNetPills();
   renderVaultList(listBox);
@@ -890,10 +890,11 @@ async function syncNow(f = S.file, { manual = false } = {}) {
     // Don't merge under someone's fingers: wait until the entry editor is closed.
     if (!manual && S.editing && f === S.file) return;
     if (f.dirty || f.pendingUpload) { await save(false, !manual, f); return; } // the upload merges remote changes itself
-    setSync(f, 'syncing');
+    if (manual) setSync(f, 'syncing'); // background checks run every few seconds: don't flash "Syncing…"
     try {
       const st = await cloud.stat(f.handle);
       if (st.rev && st.rev !== f.handle.rev) {
+        setSync(f, 'syncing');
         const remote = await cloud.read(f.handle);
         const other = await openDatabase(remote.data, f.db.credentials).catch(() => null);
         if (!other || !other.getDefaultGroup().uuid.equals(f.db.getDefaultGroup().uuid)) {
@@ -919,15 +920,21 @@ async function syncNow(f = S.file, { manual = false } = {}) {
   if (manual && window.LoadBar) window.LoadBar.track(f.syncing);
   return f.syncing;
 }
+// Near real-time sync: while a cloud vault is open and MXPass is on screen, look for changes from other
+// devices every 15 seconds (one tiny metadata request), and straight away when MXPass comes back into view
+// or back online. Local changes are uploaded a couple of seconds after each edit (auto-save).
+const SYNC_EVERY = 15000;
 let lastAutoSync = 0;
-function autoSync() {
-  if (document.visibilityState !== 'visible' || !navigator.onLine) return;
-  if (Date.now() - lastAutoSync < 30000) return;
+function autoSync(force = false) {
+  if (document.visibilityState !== 'visible' || navigator.onLine === false) return;
+  if (!force && Date.now() - lastAutoSync < SYNC_EVERY - 500) return;
   lastAutoSync = Date.now();
   for (const f of unlockedFiles()) if (storage.isCloud(f.handle)) syncNow(f);
 }
-document.addEventListener('visibilitychange', autoSync);
-setInterval(autoSync, 3 * 60000);
+document.addEventListener('visibilitychange', () => autoSync(true));
+window.addEventListener('online', () => autoSync(true));
+window.addEventListener('focus', () => autoSync());
+setInterval(autoSync, SYNC_EVERY);
 
 /** A 4-character PIN box: letters or numbers, case-sensitive, with show/hide and a Caps Lock warning. */
 function pinField(label, { ref, onType, onEnter } = {}) {
@@ -1111,7 +1118,7 @@ function unlockFile(f) {
 }
 
 Object.assign(actions, {
-  save, saveAll, lock, closeVault, closeFile, markDirty, canAutoSave, downloadCopy, unlockFile, saveToCloud, openCloud: openCloudFlow, cloudOn: () => cloud.enabled(),
+  save, saveAll, lock, closeVault, closeFile, markDirty, canAutoSave, downloadCopy, unlockFile, saveToCloud, openCloud: openCloudFlow, cloudOn: () => cloud.cloudAvailable(),
   pin: pinModal, syncNow, autofillSync,
   // Switch language without reloading: rebuild the current screen in the new language.
   relocalize: async () => {

@@ -32,16 +32,18 @@ MXPass covers the KeePassDX feature set and KeeWeb's way of working with files, 
 
 **New in 1.6**
 - **PIN unlock** (optional, per vault, per device): open a vault with a 4-character PIN (letters or numbers, case-sensitive: LORD and lord are different) instead of typing the master password. The master key parts (hashes, never the password) are encrypted with a key derived from the PIN (PBKDF2-SHA256) and again with a non-extractable browser key. Five wrong PINs in a row turn it off and the master password is needed; obvious PINs (1111, 1234, ABCD…) are refused. Turn it on from the vault menu (PIN unlock…); the master password always still works. Turned off automatically when the master key changes
-- **Sync status** for cloud vaults (Synced 2 min ago / Syncing / Waiting to upload / Offline / Sign in again) with **Sync now**; changes made on other devices are pulled and merged when MXPass comes back to the foreground and every few minutes
+- **Sync status** for cloud vaults (Synced 2 min ago / Syncing / Waiting to upload / Offline / Sign in again) with **Sync now**; changes made on other devices are pulled and merged within about 15 seconds while a cloud vault is open, and straight away when MXPass comes back to the foreground or back online
 - **Data-breach check (optional, off by default)** in Password health, using Have I Been Pwned's k-anonymity range API: only the first 5 characters of each password's SHA-1 hash are sent, through the connector page
 - **More importers:** Bitwarden JSON (including password-protected exports, PBKDF2 or Argon2id), 1Password `.1pux` (with attachments and 2FA), Apple Passwords and Proton Pass CSV
 - **YubiKey challenge-response** (Windows apps): HMAC-SHA1 in slot 1 or 2, the same method as KeePassXC and KeeWeb, so a vault protected with a YubiKey opens in all three. Choose it when creating a vault, unlocking, or changing the master key. Browsers can't reach this YubiKey interface, so the web app doesn't offer it
 - **Languages:** English, French, Spanish, Portuguese and Arabic (right to left), picked from your browser or chosen in Settings. Each language loads only when used; your vault data is never translated
 - **Emergency kit:** a printable sheet (or PDF) with the vault's details, a box for the master password, and optionally a QR + text backup of the key file that opens the vault in any KeePass app
 
-**Cloud storage (optional, off by default, new in 1.3)**
-- Open and save vaults in **Dropbox**, **Google Drive**, **OneDrive** or any **WebDAV** server (Nextcloud, ownCloud, Synology…), KeeWeb-style
-- Turn it on in Settings → Cloud storage. Until you do, nothing changes: the app stays blocked from the network
+**Cloud sync (optional, off by default; reworked in 1.8)**
+- Keep vaults in **Google Drive**, **OneDrive**, **Dropbox** or your own **Nextcloud / WebDAV** server (ownCloud, Synology…), on the **web, Windows and Android**
+- **Tap a service, sign in on its own page, done.** No app keys or setup for users. In the apps the sign-in opens in your browser; come back and MXPass finishes by itself
+- Turning it on first shows what it uses the internet for, and you have to tick "I understand that cloud sync needs an internet connection and may use my mobile data". Until then MXPass makes no cloud connections
+- **Near real-time:** each change uploads a couple of seconds after you make it, and changes from your other devices appear within about 15 seconds while a vault is open
 - **Saving to the cloud just works.** Auto-save is on by default; Save (Ctrl+S) uploads straight away. Every upload only replaces the version MXPass last saw. If the file was changed on another device meanwhile, MXPass downloads it, merges it with your changes automatically (KeePass merge: newest version of each entry wins, history kept, nothing lost) and uploads the result, with no dialog. Short network errors and "server busy" replies are retried automatically, and if a sign-in has expired, clicking Save reopens it
 - Cloud vaults keep an offline copy and work offline: changes are kept on the device and upload when you're back online. Pending auto-saves are written when you switch apps or close the tab
 - "Your vaults" lists cloud files; "Save to cloud…" moves any open vault into a connected account
@@ -97,7 +99,8 @@ MXPass covers the KeePassDX feature set and KeeWeb's way of working with files, 
 
 - **Crypto:** Argon2id key derivation (64 MiB / 4 passes by default, 256 MiB "Strong" preset), ChaCha20 encryption, HMAC-SHA256 block integrity. All of it comes from the KDBX 4 spec via [kdbxweb](https://github.com/keeweb/kdbxweb) and [hash-wasm](https://github.com/Daninet/hash-wasm). MXPass contains no home-made crypto.
 - **Your files stay on your devices** unless you choose otherwise. Vaults live in files you pick or in this browser's own storage, and offline copies/backups are the encrypted vault file itself. Cloud storage is optional and off by default.
-- **How optional cloud storage stays isolated:** the vault app's own CSP only allows `https://lordbismark.me` (below), never a cloud service. Cloud access lives in a separate connector page (`/cloud`) with its own CSP, loaded in a hidden frame only after you turn cloud storage on. While it's off, the app adds `frame-src 'none'` at startup, so nothing on the page can load the connector. The connector only ever receives the encrypted `.kdbx` bytes; master passwords and unlocked data never leave the vault app. Sign-in uses OAuth (PKCE for Dropbox and OneDrive) in a popup; tokens and saved WebDAV passwords stay in this browser.
+- **How optional cloud sync stays contained:** web version: the vault page's own CSP only allows `https://lordbismark.me`, never a cloud service. Cloud access lives in a separate connector page (`/cloud`) with its own CSP, loaded in a hidden frame only after you turn cloud sync on (until then the app adds `frame-src 'none'` at startup). Windows and Android apps: the cloud code is loaded only once cloud sync is on, and talks through the app's own HTTP client (Tauri's HTTP plugin, or Electron's main process in a separate cookie-less session); the window itself stays blocked from the network. Either way only the encrypted `.kdbx` bytes go to the cloud, and tokens and WebDAV passwords stay on the device.
+- **Cloud sign-in:** Google, Microsoft and Dropbox require a registered app, and Google requires a secret, so sign-in goes through a small helper at `lordbismark.me/api/mxpass/oauth` (code: the bismark-is-a-dev repo, `src/lib/mxpass-oauth.ts`). You sign in on the provider's page; the provider sends a one-time code to the helper, which parks it for at most 10 minutes; your MXPass collects it with its PKCE verifier (which never leaves the device until then), and the helper swaps it for tokens and passes them straight back, keeping nothing. Token renewals go through the helper too. Vault files never do. Google Drive uses the `drive.file` permission: MXPass sees only files it created or opened. Privacy policy: https://markmix-digital.vercel.app/tools/mxpass/privacy
 - **Works offline (PWA):** after the first visit, an offline-first service worker serves the whole app from your device, so it opens with no internet. It can be installed as an app, and "Keep offline copy permanently" (Settings) asks the browser never to evict it. The worker only caches MXPass's own files. Vault files are never put in the service-worker cache or uploaded.
 - **One address, two optional uses:** the strict Content-Security-Policy (`connect-src https://lordbismark.me`) blocks every outside address except Markmix Digital's server, and MXPass uses it for only two things (code: `src/platform/updates.js`). The Electron build also cancels every request in the main process except `https://lordbismark.me/api/mxpass/`.
   - **Update check, off until you say yes.** On first start MXPass asks. If you agree, once a day it asks `lordbismark.me/api/mxpass/latest` for the newest version and sends only its version and platform (e.g. `v=1.7.0&platform=android`). The server adds one to that day's anonymous counter for that version and platform; the very first check from an install also counts one new install. No ID, cookie, IP address or anything about your vaults is sent or kept. Windows and Android then show **Update to x.y.z**, with a download button for the right file; the web version updates itself. Turn it off any time in Settings → Updates & feedback.
@@ -112,19 +115,17 @@ MXPass covers the KeePassDX feature set and KeeWeb's way of working with files, 
 
 > The Windows builds are not code-signed, so Windows SmartScreen will warn on first run ("More info" → "Run anyway"). To remove the warning, sign the exe with a code-signing certificate (set `CSC_LINK` / `CSC_KEY_PASSWORD` for electron-builder).
 
-## Cloud storage setup (for whoever hosts MXPass)
+## Cloud sign-in setup (for whoever runs the sign-in helper)
 
-Dropbox, Google and Microsoft only allow sign-in through an app registered with them. Without keys, those three show "Needs an app key": users can paste their own under Settings → Cloud storage → Advanced, and WebDAV works with no setup at all.
+Each service needs a one-time app registration, with the redirect URI `https://lordbismark.me/api/mxpass/oauth/callback`. The keys go into the lordbismark.me Vercel project as environment variables, never into the app:
 
-The redirect URI is the connector page: `https://<your-domain>/cloud` for the standalone app, or `https://markmix-digital.vercel.app/tools/mxpass/cloud` on the website.
+| Service | Where | Settings | Variables |
+|---|---|---|---|
+| Google Drive | Google Cloud console | Drive API on; consent screen published (External); scope `drive.file` only; OAuth client "Web application" | `MXPASS_GOOGLE_CLIENT_ID`, `MXPASS_GOOGLE_CLIENT_SECRET` |
+| OneDrive | Azure portal → Microsoft Entra ID → App registrations | Any organizational directory + personal accounts; platform Web; Graph delegated `Files.ReadWrite`, `User.Read`, `offline_access`; a client secret (renew before it expires) | `MXPASS_MICROSOFT_CLIENT_ID`, `MXPASS_MICROSOFT_CLIENT_SECRET` |
+| Dropbox | dropbox.com/developers/apps | Scoped access, Full Dropbox; `account_info.read`, `files.metadata.read`, `files.content.read`, `files.content.write` | `MXPASS_DROPBOX_APP_KEY`, `MXPASS_DROPBOX_APP_SECRET` |
 
-| Provider | Register at | Settings |
-|---|---|---|
-| Dropbox | [dropbox.com/developers/apps](https://www.dropbox.com/developers/apps) | Scoped access, Full Dropbox; permissions `files.metadata.read`, `files.content.read`, `files.content.write`; add the redirect URI. Apply for production once you pass 50 users |
-| Google Drive | [Google Cloud console → Credentials](https://console.cloud.google.com/apis/credentials) | Enable the Drive API; OAuth client type "Web application"; add the redirect URI and your site as an authorized JavaScript origin. The `drive` scope needs Google's verification for public use |
-| OneDrive | [Microsoft Entra → App registrations](https://entra.microsoft.com/) | Accounts in any org + personal Microsoft accounts; platform "Single-page application" with the redirect URI; delegated `Files.ReadWrite`, `User.Read` |
-
-App keys identify the MXPass app, not a person: once they are built in, **every visitor** can connect their own Dropbox, Google Drive or OneDrive account; each person signs in to their own account and only sees their own files. Build the keys in with environment variables: `VITE_DROPBOX_APP_KEY`, `VITE_GDRIVE_CLIENT_ID`, `VITE_ONEDRIVE_CLIENT_ID` (Vercel project settings for the standalone app; GitHub Actions variables `MXPASS_DROPBOX_APP_KEY`, `MXPASS_GDRIVE_CLIENT_ID`, `MXPASS_ONEDRIVE_CLIENT_ID` in the site repo). These are public client IDs, not secrets.
+A service shows up in MXPass as soon as its variables are set. Nextcloud / WebDAV needs no setup.
 
 ## Android app (autofill)
 
