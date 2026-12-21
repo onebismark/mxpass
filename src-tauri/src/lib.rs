@@ -11,6 +11,9 @@ mod yubikey;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // Optional cloud sync only: the cloud code (loaded once the user turns cloud sync on) uses it to
+        // reach the cloud service they connected. Scope: capabilities/default.json.
+        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_mxandroid::init())
         .manage(yubikey::State::default())
         .invoke_handler(tauri::generate_handler![yubikey::yk_list, yubikey::yk_send, yubikey::yk_get, yubikey::yk_close])

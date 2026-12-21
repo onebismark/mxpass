@@ -1,11 +1,13 @@
-// Vault-app side of the optional cloud storage. The app itself never touches the network: it asks
-// the cloud bridge page (a hidden same-origin iframe, loaded only when cloud storage is turned on)
-// to move encrypted .kdbx bytes. Cloud file handles look like
-//   { cloud: 'dropbox' | 'gdrive' | 'onedrive' | 'webdav', acct, id, path, name }
-import { cloudAvailable, cloudUrl, handleKeyFor, PROVIDERS } from '../cloud/config.js';
+// Vault-app side of the optional cloud sync. Cloud file handles look like
+//   { cloud: 'dropbox' | 'gdrive' | 'onedrive' | 'webdav', acct, id, path, name, rev }
+// Web version: the vault page can't reach the cloud itself; it asks the connector page (a hidden
+// same-origin frame, loaded only when cloud sync is on) to move encrypted .kdbx bytes.
+// Windows and Android apps: the same cloud code runs here and uses the app's own HTTP client.
+import { cloudAvailable, cloudUrl, handleKeyFor, PROVIDERS, ORDER, useBridge } from '../cloud/config.js';
 import { S } from '../ui/common.js';
+import { openExternal } from './storage.js';
 
-export { PROVIDERS, cloudAvailable, cloudUrl };
+export { PROVIDERS, ORDER, cloudAvailable, cloudUrl };
 
 export const enabled = () => cloudAvailable() && !!S.settings.cloud;
 /** The connector page is needed for cloud storage or the breach check (both optional, both off by default). */
@@ -14,9 +16,9 @@ export const isCloud = (h) => !!(h && typeof h === 'object' && h.cloud);
 export const keyFor = handleKeyFor;
 export const providerName = (p) => PROVIDERS[p]?.name || p;
 
-/** While cloud storage is off, forbid frames for the rest of this page's life (defence in depth). */
+/** While cloud sync is off, forbid frames for the rest of this page's life (defence in depth). */
 export function lockdownIfDisabled() {
-  if (connectorOn()) return;
+  if (connectorOn() || !useBridge()) return;
   const m = document.createElement('meta');
   m.httpEquiv = 'Content-Security-Policy';
   m.content = "frame-src 'none'"; // frames only: the offline service worker must still register
@@ -55,12 +57,23 @@ function bridge() {
   return ready;
 }
 
+let direct = null;
 async function call(method, ...args) {
+  if (!useBridge()) {
+    if (!connectorOn()) throw Object.assign(new Error('Cloud sync is turned off. Turn it on in Settings.'), { code: 'off' });
+    direct = direct || import('../cloud/api.js').then((m) => m.api);
+    const api = await direct;
+    try {
+      return await api[method](...args.map((a) => (a instanceof ArrayBuffer ? a.slice(0) : a)));
+    } catch (e) {
+      throw Object.assign(new Error(e.message || String(e)), { code: e.code || 'error' });
+    }
+  }
   await bridge();
   const id = `c${++seq}`;
   const transfer = args.filter((a) => a instanceof ArrayBuffer);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('The cloud request timed out.')); }, 120000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('The cloud request timed out.')); }, method === 'signInWait' ? 11 * 60000 : 120000);
     pending.set(id, { resolve, reject, timer });
     frame.contentWindow.postMessage({ id, method, args }, location.origin, transfer);
   });
@@ -101,20 +114,35 @@ export async function create(provider, acct, name, data) {
   return { handle: handleOf(provider, acct, m), mtime: m.modified ?? null };
 }
 
-/** Sign in with a popup. Must be called straight from a click. Resolves with { provider, label }. */
+/** Which services can be connected right now. */
+export const available = () => call('providers');
+
+/**
+ * Sign in to a provider on its own page. Web: a new tab or window (opened straight from the click so it
+ * isn't blocked). Apps: the phone's or computer's browser. MXPass waits for the sign-in to arrive.
+ * Resolves with { provider, label }. connect.cancel() stops waiting.
+ */
 export function connect(provider) {
-  const popup = window.open(`${cloudUrl()}?connect=${encodeURIComponent(provider)}`, 'mxpass-cloud', 'popup,width=520,height=720');
-  if (!popup) return Promise.reject(new Error('The sign-in window was blocked. Allow pop-ups for this site and try again.'));
-  return new Promise((resolve, reject) => {
-    const bc = new BroadcastChannel('mxpass-cloud');
-    const end = () => { bc.close(); clearTimeout(timer); };
-    const timer = setTimeout(() => { end(); reject(new Error('Sign-in timed out.')); }, 10 * 60000);
-    bc.onmessage = (e) => {
-      if (e.data?.type === 'connected') { end(); resolve(e.data); }
-      if (e.data?.type === 'failed') { end(); reject(new Error(e.data.message || 'Sign-in failed')); }
-    };
-    connect.cancel = () => { end(); reject(Object.assign(new Error('cancelled'), { code: 'cancelled' })); };
-  });
+  const web = useBridge();
+  const win = web ? window.open('', 'mxpass-cloud-signin', 'popup,width=520,height=720') : null;
+  if (web && !win) return Promise.reject(new Error('The sign-in window was blocked. Allow pop-ups for this site and try again.'));
+  if (win) { try { win.document.title = 'MXPass · Connecting…'; win.document.body.textContent = 'Opening sign-in…'; } catch { /* cross-origin later */ } }
+  let state = null;
+  let stopped = false;
+  const run = (async () => {
+    const s = await call('signInStart', provider);
+    state = s.state;
+    if (stopped) throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
+    if (win) win.location.href = s.url;
+    else openExternal(s.url);
+    return call('signInWait', provider, s.state, s.verifier);
+  })();
+  connect.cancel = () => {
+    stopped = true;
+    if (state) call('signInCancel', state).catch(() => {});
+    try { win?.close(); } catch { /* ignore */ }
+  };
+  return run.finally(() => { try { win?.close(); } catch { /* ignore */ } });
 }
 
 // ---------- recently used cloud files (locations only) ----------

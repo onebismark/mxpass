@@ -38,9 +38,9 @@ await page.locator('.editor .pw-wrap input').fill(LEAKED);
 await page.getByRole('button', { name: 'Save entry' }).click();
 await page.getByTitle('Menu', { exact: true }).click();
 await page.getByRole('button', { name: /^Settings/ }).click();
-await page.locator('.modal').getByText('Check passwords against known data breaches (optional)').click();
-await page.getByRole('button', { name: 'Turn on' }).click();
-if (!(await page.getByRole('button', { name: 'Reload now' }).isVisible())) throw new Error('no reload prompt');
+await page.locator('.modal').getByText('Check passwords against known data breaches (optional, needs internet)').click();
+await page.getByRole('button', { name: 'Turn on', exact: true }).click();
+await page.waitForSelector('.toast >> text=Reload MXPass to apply this change');
 await page.keyboard.press('Escape');
 // Unsaved demo changes would be lost on reload; check the unsaved demo in this session instead:
 // the setting takes effect for the connector after reload, so reload with the demo reopened.

@@ -5,7 +5,7 @@ import { t } from '../i18n/i18n.js';
 import { strength } from '../core/strength.js';
 import { glyphFor } from '../core/icons.js';
 
-export const VERSION = '1.7.0';
+export const VERSION = '1.8.0';
 
 // ---------- settings (non-secret, stored locally) ----------
 export const DEFAULT_SETTINGS = {
@@ -18,7 +18,8 @@ export const DEFAULT_SETTINGS = {
   lang: 'auto', // interface language (auto = from the browser)
   breachCheck: false, // optional: check passwords against Have I Been Pwned (k-anonymity)
   updateCheck: null, // null = not asked yet; true = check lordbismark.me once a day (version + platform only)
-  cloud: false, // optional cloud storage (Dropbox, Google Drive, OneDrive, WebDAV); off = no network at all
+  cloud: false, // optional cloud sync (Google Drive, OneDrive, Dropbox, WebDAV); off = no cloud connections at all
+  cloudConsentAt: 0, // when the user agreed that cloud sync needs an internet connection
   maskPasswords: true, showUsernames: true, markdownNotes: true, tableView: false, showSubgroups: false, fontSize: 'normal',
   sort: 'title', sortDesc: false,
   search: { title: true, username: true, url: true, notes: true, custom: true, tags: true, password: false, history: false, caseSensitive: false, regex: false, currentGroup: false, includeBin: false },
