@@ -984,6 +984,8 @@ function placeMenu(menu, btn) {
   const r = btn.getBoundingClientRect();
   menu.style.top = `${r.bottom + 6}px`;
   menu.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+  // Long menus scroll instead of running off short screens.
+  menu.style.maxHeight = `${Math.max(160, window.innerHeight - r.bottom - 14)}px`;
   overlayRoot().appendChild(menu);
   setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }));
 }

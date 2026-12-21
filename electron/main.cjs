@@ -286,6 +286,34 @@ ipcMain.handle('mx:yk:close', (event) => {
   return true;
 });
 
+// Optional cloud sync: the app's cloud code (only loaded once the user turns cloud sync on) asks the main
+// process to make HTTPS requests to the cloud service the user connected (Google Drive, OneDrive, Dropbox,
+// their WebDAV server). They go through a separate in-memory session with no cookies; the app window's own
+// session stays blocked from the network. Only https (and http://localhost for testing) is allowed.
+let cloudSes = null;
+const HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'PROPFIND', 'MKCOL', 'MOVE', 'COPY']);
+ipcMain.handle('mx:http', async (event, req) => {
+  if (!fromTrustedFrame(event)) throw new Error('blocked');
+  let u;
+  try { u = new URL(String(req?.url || '')); } catch { return { error: 'Bad address' }; }
+  const local = u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !local) return { error: 'Only https addresses are allowed' };
+  const method = String(req.method || 'GET').toUpperCase();
+  if (!HTTP_METHODS.has(method)) return { error: 'Method not allowed' };
+  const headers = {};
+  for (const [k, v] of Object.entries(req.headers || {})) if (typeof v === 'string' && !/^(cookie|host|origin|referer)$/i.test(k)) headers[k] = v;
+  const body = req.body instanceof ArrayBuffer || ArrayBuffer.isView(req.body) ? Buffer.from(req.body instanceof ArrayBuffer ? req.body : req.body.buffer) : undefined;
+  cloudSes = cloudSes || session.fromPartition('mxpass-cloud', { cache: false });
+  try {
+    const res = await cloudSes.fetch(u.href, { method, headers, body, redirect: 'follow', credentials: 'omit' });
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > 200 * 1024 * 1024) return { error: 'Response too large' };
+    return { status: res.status, statusText: res.statusText, headers: Object.fromEntries(res.headers.entries()), body: buf };
+  } catch (e) {
+    return { error: String(e?.message || e) };
+  }
+});
+
 ipcMain.handle('mx:openExternal', async (event, url) => {
   if (!fromTrustedFrame(event)) throw new Error('blocked');
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) await shell.openExternal(url);

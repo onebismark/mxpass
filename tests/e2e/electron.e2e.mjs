@@ -4,6 +4,7 @@
 import { _electron as electron } from 'playwright-core';
 import { ROOT, OUT as RESULTS } from './lib.mjs';
 import { readFile, rm, stat } from 'node:fs/promises';
+import { createServer } from 'node:http';
 
 const OUT = `${RESULTS}/mx-electron-test.kdbx`;
 await rm(OUT, { force: true });
@@ -104,6 +105,54 @@ let opened = true;
 try { await openDatabase(ykBytes.buffer.slice(ykBytes.byteOffset, ykBytes.byteOffset + ykBytes.length), makeCredentials('YK-Pass-2026!', null)); } catch { opened = false; }
 if (opened) throw new Error('YubiKey vault opened with the password alone');
 console.log('yubikey: create, lock/unlock, wrong without key, needs key on disk: ok');
+
+// Cloud sync in the Windows app: requests go through the main process, so a WebDAV server that sends
+// no CORS headers (like most Nextcloud servers) works. The window itself stays blocked from the network.
+const davFiles = new Map();
+const dav = createServer((req, res) => {
+  if (req.headers.authorization !== `Basic ${Buffer.from('bob:nc-pass').toString('base64')}`) { res.writeHead(401); return res.end(); }
+  const path = decodeURIComponent(req.url.split('?')[0]);
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    if (req.method === 'PROPFIND') {
+      const items = [...davFiles.entries()];
+      res.writeHead(207, { 'content-type': 'application/xml' });
+      return res.end(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>${path}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>${items.map(([p, f]) => `<d:response><d:href>${encodeURI(p)}</d:href><d:propstat><d:prop><d:getlastmodified>${new Date(f.modified).toUTCString()}</d:getlastmodified><d:getcontentlength>${f.data.length}</d:getcontentlength><d:resourcetype/></d:prop></d:propstat></d:response>`).join('')}</d:multistatus>`);
+    }
+    if (req.method === 'PUT') { davFiles.set(path, { data: Buffer.concat(chunks), modified: Date.now() }); res.writeHead(201); return res.end(); }
+    const f = davFiles.get(path);
+    if (!f) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'last-modified': new Date(f.modified).toUTCString(), 'content-length': f.data.length });
+    res.end(req.method === 'HEAD' ? undefined : f.data);
+  });
+}).listen(4798);
+await win.evaluate(() => { const s = JSON.parse(localStorage.getItem('mxpass.settings') || '{}'); localStorage.setItem('mxpass.settings', JSON.stringify(s)); });
+await win.getByTitle('Menu', { exact: true }).click();
+await win.getByRole('button', { name: /^Settings/ }).click();
+await win.getByRole('button', { name: 'Turn on cloud sync…' }).click();
+await win.waitForSelector('.modal >> text=Cloud sync needs an internet connection');
+await win.locator('.modal .consent-check input').check();
+await win.locator('.modal').last().getByRole('button', { name: 'Turn on cloud sync' }).click();
+await win.waitForSelector('.modal .cloud-tile >> text=Nextcloud / WebDAV', { timeout: 20000 });
+await win.locator('.modal .cloud-tile').filter({ hasText: 'Nextcloud / WebDAV' }).getByRole('button', { name: 'Connect' }).click();
+const wd = win.locator('.modal').last();
+await wd.locator('input[type=url]').fill('http://localhost:4798/remote.php/dav/files/bob/');
+await wd.locator('label').filter({ hasText: 'Username' }).locator('input').fill('bob');
+await wd.locator('.pw-wrap input').fill('nc-pass');
+await wd.getByRole('button', { name: 'Connect' }).click();
+await win.waitForSelector('.toast >> text=Connected to bob @ localhost:4798', { timeout: 20000 });
+await win.keyboard.press('Escape');
+await win.getByTitle('Menu', { exact: true }).click();
+await win.getByRole('button', { name: 'Save to cloud…' }).click();
+await win.waitForSelector('.toast >> text=Saved to Nextcloud / WebDAV', { timeout: 20000 });
+if (![...davFiles.keys()].some((k) => k.endsWith('.kdbx'))) throw new Error(`nothing uploaded: ${[...davFiles.keys()]}`);
+const stillBlocked = await win.evaluate(() => fetch('https://example.com').then(() => 'allowed', () => 'blocked'));
+if (stillBlocked !== 'blocked') throw new Error('the window itself reached the network');
+const badScheme = await win.evaluate(() => window.mxpassNative.http({ url: 'file:///etc/passwd' }));
+if (!badScheme.error) throw new Error('mx:http allowed a file:// address');
+dav.close();
+console.log('cloud sync (Electron): consent, Nextcloud without CORS connected, vault uploaded; window still blocked: ok');
 
 console.log('errors:', errors.length ? errors : 'none');
 await app.close();
