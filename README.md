@@ -116,7 +116,7 @@ MXPass covers the KeePassDX feature set and KeeWeb's way of working with files, 
 
 Dropbox, Google and Microsoft only allow sign-in through an app registered with them. Without keys, those three show "Needs an app key": users can paste their own under Settings → Cloud storage → Advanced, and WebDAV works with no setup at all.
 
-The redirect URI is the connector page: `https://<your-domain>/cloud` for the standalone app, or `https://markmix-digital.vercel.app/tools/mxpass/cloud` on the website.
+The redirect URI is the connector page: `https://<your-domain>/cloud`, e.g. `https://mxpass.vercel.app/cloud`.
 
 | Provider | Register at | Settings |
 |---|---|---|
@@ -160,13 +160,13 @@ npx tauri build      # Tauri installer (on Windows, needs Rust)
 
 ## Deploy the web app to Vercel
 
-MXPass works at two addresses: **https://markmix-digital.vercel.app/tools/mxpass** (its main home, see below) and **https://mxpass.vercel.app**, this repo's own Vercel project (`npm run build`, served from `dist/` with the headers in `vercel.json`). Both pages tell search engines the Markmix address is the main copy, so they don't compete. Each address keeps its own saved settings and offline copy in the browser, because browsers keep sites apart; vaults themselves are files, so either address opens them. To run the app yourself, `npm run build` and serve `dist/` from any static host.
+MXPass's home on the web is **https://mxpass.vercel.app**, this repo's own Vercel project (`npm run build`, served from `dist/` with the headers in `vercel.json`). The privacy policy is at **https://mxpass.vercel.app/privacy** (`public/privacy.html`). To run the app yourself, `npm run build` and serve `dist/` from any static host.
 
 The web app works fully client-side. In Chrome and Edge it saves straight back to your `.kdbx` file. Firefox and Safari don't support that, so they download an encrypted copy on each save.
 
-## On the Markmix Digital website
+## Old addresses
 
-`npm run build:site` builds MXPass for **https://markmix-digital.vercel.app/tools/mxpass** into `dist-site/`. It runs on its own there (own design, no site scripts), with absolute `/tools/mxpass/` paths, its own installable app manifest and an offline cache scoped to `/tools/mxpass`. The website repo (`Markmix-Digital/website`) pulls this build every day with its **Update MXPass** workflow. (It used to live at lordbismark.me/tools/mxpass; that address now helps people take their saved vaults along and sends them on.)
+MXPass used to also live at markmix-digital.vercel.app/tools/mxpass (and before that lordbismark.me/tools/mxpass). Those addresses now show a "MXPass has moved" page that lets people download any vaults they saved in that browser (browsers keep each site's storage separate) and sends them to mxpass.vercel.app. It also removes the old offline copy of the app.
 
 ## Releases
 

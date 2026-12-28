@@ -13,7 +13,6 @@
     "dist:win:portable": "vite build && electron-builder --win portable zip --x64",
     "build:tauri": "vite build --mode tauri",
     "tauri": "tauri",
-    "build:site": "vite build --mode site",
     "test:e2e": "node tests/e2e/run.mjs"
   },
   "keywords": [],
