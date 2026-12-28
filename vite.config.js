@@ -39,13 +39,10 @@ export const CLOUD_CSP = [
 // Build targets:
 //   default  → standalone web app at the root of a domain (Vercel project), relative paths
 //   tauri    → desktop (Tauri sets its own CSP), no service worker
-//   site     → https://markmix-digital.vercel.app/tools/mxpass (MXPass's home on the web) (absolute paths, SW scoped to /tools/mxpass)
-const SITE_BASE = '/tools/mxpass/';
-const CANONICAL = 'https://markmix-digital.vercel.app/tools/mxpass';
-const SITE_PAGE = '/tools/mxpass';
+// MXPass's only home on the web: https://mxpass.vercel.app (this repo's Vercel project).
+const CANONICAL = 'https://mxpass.vercel.app/';
 
-function targetFor(mode) {
-  if (mode === 'site') return { base: SITE_BASE, page: SITE_PAGE, cloud: `${SITE_PAGE}/cloud`, swFile: 'mxpass-sw.js', swUrl: '/tools/mxpass-sw.js', swScope: SITE_PAGE, outDir: 'dist-site' };
+function targetFor() {
   return { base: './', page: './', cloud: '/cloud', swFile: 'sw.js', swUrl: './sw.js', swScope: './', outDir: 'dist' };
 }
 
@@ -63,8 +60,7 @@ function securityPlugin(isTauri, t) {
       if (preload) html = html.replace('</title>', `</title>\n    ${preload}`);
       // Tauri sets its own (stricter, IPC-aware) CSP from tauri.conf.json.
       if (isTauri) return html;
-      // MXPass works at markmix-digital.vercel.app/tools/mxpass and at mxpass.vercel.app. Search engines
-      // are told the Markmix address is the main copy, so the two don't compete as duplicates.
+      // Tells search engines the one official address.
       html = html.replace('</title>', `</title>\n    <link rel="canonical" href="${CANONICAL}" />`);
       return html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`);
     },
@@ -171,6 +167,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(caches.match(CLOUD, { ignoreVary: true }).then((r) => r || fetch(req)));
     return;
   }
+  if (req.mode === 'navigate' && (u.pathname.endsWith('/privacy') || u.pathname.endsWith('/privacy.html'))) return; // the privacy policy is its own page
   if (req.mode === 'navigate') {
     // App shell: always the cached page, instantly, online or offline.
     e.respondWith(caches.match(PAGE, { ignoreVary: true }).then((r) => r || fetch(req)));
@@ -197,7 +194,6 @@ export default defineConfig(({ mode }) => {
     },
     define: {
       __MX_SW__: JSON.stringify({ url: t.swUrl, scope: t.swScope }),
-      __MX_SITE__: JSON.stringify(mode === 'site'),
       __MX_CLOUD_PATH__: JSON.stringify(t.cloud),
     },
     build: {

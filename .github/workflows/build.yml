@@ -206,7 +206,7 @@ jobs:
               echo
               echo "- **Android:** \`MXPass-Android-*.apk\` (open it on your phone and allow installing apps from your browser or file manager)."
               echo "- **Windows:** the small Tauri installer (\`*_x64-setup.exe\` or \`.msi\`), or the larger Electron build."
-              echo "- **Web:** markmix-digital.vercel.app/tools/mxpass"
+              echo "- **Web:** https://mxpass.vercel.app"
               echo
               echo "<!-- build -->"
               echo "**Latest build:** $NOTE"

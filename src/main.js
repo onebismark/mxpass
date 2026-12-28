@@ -1,4 +1,3 @@
-/* global __MX_SITE__ */
 import './platform/loadbar.js'; // thin loading bar while MXPass is working
 import './style.css';
 import { h, clear, icon, logo } from './ui/dom.js';
@@ -63,7 +62,6 @@ const app = document.getElementById('app');
 cloud.lockdownIfDisabled(); // cloud storage off → no frames, so nothing on this page can reach the network
 applyTheme();
 applyFontSize();
-const SITE = typeof __MX_SITE__ !== 'undefined' && __MX_SITE__;
 
 // ---------- offline status (open screen + top bar) ----------
 let welcomeNet = null;
@@ -121,7 +119,7 @@ function ykSelect(value, onChange) {
 /** Top row of the start and unlock screens: "All tools" (on lordbismark.me) and the theme switch. */
 function welcomeBar() {
   return h('div', { class: 'welcome-bar' },
-    SITE ? h('a', { class: 'back-link', href: '/tools' }, icon('back', 16), 'All tools') : h('span'),
+    h('span'),
     h('div', { class: 'welcome-top' }, themeToggle()));
 }
 
