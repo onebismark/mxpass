@@ -274,7 +274,8 @@ export function strengthMeter() {
 export function footer() {
   const mark = h('img', { class: 'credit-mark', src: markmixUrl, width: '16', height: '16', alt: '' });
   return h('div', { class: 'credit' }, `MXPass v${VERSION} · Made by `, mark, h('strong', null, 'Markmix Digital'),
-    ' · ', h('button', { class: 'link-btn', type: 'button', onclick: () => actions.feedback?.() }, t('Send feedback')));
+    ' · ', h('button', { class: 'link-btn', type: 'button', onclick: () => actions.feedback?.() }, t('Send feedback')),
+    ' · ', h('button', { class: 'link-btn', type: 'button', onclick: () => actions.privacy?.() }, t('Privacy')));
 }
 
 export function put(el, ...kids) {

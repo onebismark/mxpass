@@ -1200,6 +1200,8 @@ if ('launchQueue' in window) {
 // Offline support for the hosted web app (no-op in desktop builds).
 offline.init({ notify: toast });
 actions.feedback = () => import('./ui/dialogs.js').then((d) => d.feedbackModal());
+// Web: same site, same tab. Windows and Android: opens in the browser.
+actions.privacy = () => (location.hostname === 'mxpass.vercel.app' ? location.assign('/privacy') : storage.openExternal('https://mxpass.vercel.app/privacy'));
 updates.onChange(() => renderNetPills());
 updates.start();
 offline.onChange(renderNetPills);
