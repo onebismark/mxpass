@@ -4,15 +4,18 @@
 
 MXPass creates and opens standard KeePass **KDBX 4** databases. Your vault is a single encrypted file that you control, and it opens in KeePass, KeePassXC and KeePassDX too, so you're never locked in.
 
+**Use it:** on the web at **[mxpass.vercel.app](https://mxpass.vercel.app)**, or download the Windows and Android apps from **[Releases](https://github.com/onebismark/mxpass/releases/latest)**.
+
 It ships as:
 
 | Build | What you get | How it's built |
 |---|---|---|
 | **Windows (Electron)** | `MXPass-Portable-x.y.z.exe` (no install) + `MXPass-Setup-x.y.z.exe` installer | `npm run dist:win` or the GitHub Actions workflow |
 | **Windows (Tauri)** | Small (~8–10 MB) `.exe` installer + `.msi` | GitHub Actions (`tauri-windows` job) |
-| **Web app** | Static site, works offline after the first visit | `npm run build` → `dist/`, deploy to Vercel |
+| **Android (Tauri)** | `.apk` with autofill for other apps | GitHub Actions (Android job) |
+| **Web app** | Static site at mxpass.vercel.app, works offline after the first visit | `npm run build` → `dist/`, deploy to Vercel |
 
-All three run the same code.
+All of them run the same code.
 
 ## Features
 
@@ -177,7 +180,7 @@ The page updates itself. Every push to `main` builds everything and publishes it
 - a **new version** (bump `package.json`, `src/ui/common.js` `VERSION`, `src-tauri/tauri.conf.json` and the two `Cargo.toml` files) creates a new release, marked latest;
 - the **same version** replaces that release's files with the newer builds, and its notes say which commit they came from.
 
-Pushing a tag such as `v1.7.0` works too. Android builds install over earlier ones only when they are signed with the same key: set the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` secrets (see the Android job in `.github/workflows/build.yml`).
+Pushing a tag such as `v1.7.0` works too. Android builds install over earlier ones only when they are signed with the same key: set the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` secrets (see the Android job in `.github/workflows/build.yml`).
 
 ---
 
