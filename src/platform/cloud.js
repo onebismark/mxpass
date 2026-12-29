@@ -1,5 +1,5 @@
 // Vault-app side of the optional cloud sync. Cloud file handles look like
-//   { cloud: 'dropbox' | 'gdrive' | 'onedrive' | 'webdav', acct, id, path, name, rev }
+//   { cloud: 'dropbox' | 'gdrive' | 'onedrive' | 'mega' | 'webdav', acct, id, path, name, rev }
 // Web version: the vault page can't reach the cloud itself; it asks the connector page (a hidden
 // same-origin frame, loaded only when cloud sync is on) to move encrypted .kdbx bytes.
 // Windows and Android apps: the same cloud code runs here and uses the app's own HTTP client.
@@ -87,6 +87,7 @@ export const list = (provider, acct) => call('list', provider, acct);
 export const disconnect = (provider, acct = 'default') => call('disconnect', provider, acct);
 export const disconnectAll = () => call('disconnectAll');
 export const addWebdav = (cfg) => call('addWebdav', cfg);
+export const addMega = (cfg) => call('addMega', cfg);
 export const webdavPassword = (acct, pass) => call('webdavPassword', acct, pass);
 
 // rev = the provider's revision of the file we last read or wrote; uploads only replace that revision.
@@ -104,7 +105,7 @@ export async function stat(h) {
   const m = await call('stat', h.cloud, h.acct, h.id);
   return { rev: m.rev || null, modified: m.modified ?? null };
 }
-/** Dropbox only: wait (up to `seconds`) until something in the file's folder changes. → { changes, backoff } */
+/** Dropbox and MEGA: wait (up to `seconds`) until something in the file's folder changes. → { changes, backoff } */
 export const watch = (h, seconds = 60) => call('watch', h.cloud, h.acct, h.id, seconds);
 /** Upload. With a known revision this fails with code 'conflict' if the file changed elsewhere. */
 export async function write(h, data, { force = false } = {}) {

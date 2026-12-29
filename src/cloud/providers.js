@@ -5,6 +5,7 @@
 // which adds the app secret and passes the new token straight back without keeping anything.
 import { BROKER, PROVIDERS } from './config.js';
 import { http } from './net.js';
+import { mega } from './mega.js';
 
 // ---------- token store ----------
 const DB = 'mxpass-cloud';
@@ -34,9 +35,8 @@ export const accounts = {
 };
 
 // ---------- helpers ----------
-export class CloudError extends Error {
-  constructor(message, code = 'error') { super(message); this.code = code; }
-}
+import { CloudError } from './errors.js';
+export { CloudError };
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const rand = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)));
 // Dropbox-API-Arg must be ASCII: escape everything else as \uXXXX.
@@ -95,7 +95,7 @@ async function broker(path, opts = {}) {
 export async function availableProviders() {
   const { res, j } = await broker('providers');
   if (!res.ok) throw new CloudError(j.error || 'Could not load the list of cloud services.', 'offline');
-  return [...(j.providers || []).filter((p) => PROVIDERS[p]), 'webdav'];
+  return [...(j.providers || []).filter((p) => PROVIDERS[p]), 'mega', 'webdav'];
 }
 
 export async function startSignIn(provider) {
@@ -329,7 +329,15 @@ const webdav = {
   },
 };
 
-export const PROV = { dropbox, gdrive, onedrive, webdav };
+export const PROV = { dropbox, gdrive, onedrive, mega, webdav };
+
+/** Sign in to MEGA with email + password (+ 2FA code). The password stays on this device and isn't kept. */
+export async function addMega(cfg) {
+  const rec = await mega.signIn(cfg);
+  const files = await mega.list(rec).catch(() => []);
+  await accounts.put(rec);
+  return { acct: rec.acct, label: rec.label, files: files.length };
+}
 
 export async function accountFor(provider, acct = 'default') {
   const rec = await accounts.get(provider, acct);

@@ -923,7 +923,7 @@ async function syncNow(f = S.file, { manual = false } = {}) {
 //  Your changes: uploaded 0.3 s after an edit (quick bursts of edits go up together; see markDirty).
 //  Other devices' changes: while a cloud vault is open and MXPass is on screen, MXPass asks the cloud
 //  every 2 seconds whether the file's version changed (one tiny request; the file itself is only
-//  downloaded when it did). Dropbox also tells MXPass the moment its folder changes (watchDropbox).
+//  downloaded when it did). Dropbox and MEGA also tell MXPass the moment the vault changes (watchLive).
 //  Right away too when MXPass comes back into view or back online. Nothing runs while it's hidden.
 const SYNC_EVERY = 2000;
 const lastCheck = new WeakMap();
@@ -943,7 +943,7 @@ function autoSync(force = false) {
     } else f.retryAt = 0;
     lastCheck.set(f, now);
     syncNow(f);
-    if (f.handle.cloud === 'dropbox') watchDropbox(f);
+    if (LIVE.has(f.handle.cloud)) watchLive(f);
   }
 }
 document.addEventListener('visibilitychange', () => autoSync(true));
@@ -951,21 +951,23 @@ window.addEventListener('online', () => autoSync(true));
 window.addEventListener('focus', () => autoSync(true));
 setInterval(autoSync, 1000);
 
-// Dropbox "long poll": one request that stays open until something in the vault's folder changes (or up to
-// a minute), so a change from another device is pulled within a moment of it being saved.
-const dropboxWatch = new WeakSet();
-async function watchDropbox(f) {
-  if (dropboxWatch.has(f)) return;
-  dropboxWatch.add(f);
+// Live change notices: Dropbox's "long poll" (one request that stays open until something in the vault's
+// folder changes, or up to a minute) and MEGA's live connection. A change from another device is pulled
+// within a moment of it being saved.
+const LIVE = new Set(['dropbox', 'mega']);
+const liveWatch = new WeakSet();
+async function watchLive(f) {
+  if (liveWatch.has(f)) return;
+  liveWatch.add(f);
   try {
-    while (f.db && storage.isCloud(f.handle) && f.handle.cloud === 'dropbox' && unlockedFiles().includes(f) && document.visibilityState === 'visible' && cloud.enabled()) {
+    while (f.db && storage.isCloud(f.handle) && LIVE.has(f.handle.cloud) && unlockedFiles().includes(f) && document.visibilityState === 'visible' && cloud.enabled()) {
       let r;
       try { r = await cloud.watch(f.handle, 60); } catch { await new Promise((ok) => setTimeout(ok, 5000)); continue; }
       if (r?.changes) syncNow(f);
       if (r?.backoff) await new Promise((ok) => setTimeout(ok, r.backoff * 1000));
     }
   } finally {
-    dropboxWatch.delete(f);
+    liveWatch.delete(f);
   }
 }
 

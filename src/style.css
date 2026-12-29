@@ -733,6 +733,7 @@ body { overscroll-behavior-y: none; }
 .cloud-logo.gdrive { background: #1a73e8; }
 .cloud-logo.onedrive { background: #0f6cbd; }
 .cloud-logo.dropbox { background: #0061fe; }
+.cloud-logo.mega { background: #d9272e; }
 .cloud-logo.webdav { background: #0082c9; }
 .connect-wait { display: flex; align-items: center; gap: 10px; }
 .connect-wait .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent, #cfaa5a); animation: mx-spin .8s linear infinite; flex: none; }
@@ -740,3 +741,9 @@ body { overscroll-behavior-y: none; }
 @media (prefers-reduced-motion: reduce) { .connect-wait .spinner { animation-duration: 2.4s; } }
 
 .menu { overflow-y: auto; overscroll-behavior: contain; }
+
+/* MEGA sign-in: the "your password stays here" promise */
+.privacy-promise { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: rgba(52, 211, 153, .08); border: 1px solid rgba(52, 211, 153, .3); }
+.privacy-promise > svg { flex: none; margin-top: 2px; color: var(--ok, #34d399); }
+.privacy-promise strong { display: block; margin-bottom: 4px; }
+.privacy-promise p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }

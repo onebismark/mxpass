@@ -19,7 +19,7 @@ async function keyFileXml(kf) {
 function locationOf(f) {
   const hd = f.handle;
   if (!hd) return 'Not saved yet';
-  if (storage.isCloud(hd)) return `${({ dropbox: 'Dropbox', gdrive: 'Google Drive', onedrive: 'OneDrive', webdav: 'WebDAV server' })[hd.cloud] || 'Cloud'}: ${hd.path || hd.name}`;
+  if (storage.isCloud(hd)) return `${({ dropbox: 'Dropbox', gdrive: 'Google Drive', onedrive: 'OneDrive', mega: 'MEGA', webdav: 'WebDAV server' })[hd.cloud] || 'Cloud'}: ${hd.path || hd.name}`;
   if (storage.isDevice(hd)) return 'Stored in the browser on this device (MXPass → Your vaults). Download a copy to keep a backup elsewhere.';
   if (typeof hd === 'string') return hd; // desktop file path
   return `File: ${f.name}`;

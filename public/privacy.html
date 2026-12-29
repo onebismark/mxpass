@@ -14,7 +14,7 @@
     <header>
       <a class="back" href="/">← Open MXPass</a>
       <h1>MXPass privacy policy</h1>
-      <p class="muted">Last updated 28 December 2026. This covers MXPass on the web (mxpass.vercel.app), Windows and Android.</p>
+      <p class="muted">Last updated 29 December 2026. This covers MXPass on the web (mxpass.vercel.app), Windows and Android.</p>
     </header>
     <article>
       <h2>The short version</h2>
@@ -31,7 +31,7 @@
       <p>Out of the box MXPass makes no network requests. These features use the internet only after you turn them on, and each asks you first:</p>
       <ul>
         <li><strong>Update checks.</strong> Once a day MXPass asks lordbismark.me for the newest version and sends only its version number and platform (for example "1.8.0, Android"). Markmix Digital keeps an anonymous daily count per version and platform, with no ID, IP address or anything else about you.</li>
-        <li><strong>Cloud sync.</strong> If you connect Google Drive, OneDrive, Dropbox or your own Nextcloud/WebDAV server, MXPass uploads and downloads your <em>encrypted</em> vault file directly between your device and that service. Markmix Digital never receives your vault.</li>
+        <li><strong>Cloud sync.</strong> If you connect Google Drive, OneDrive, Dropbox, MEGA or your own Nextcloud/WebDAV server, MXPass uploads and downloads your <em>encrypted</em> vault file directly between your device and that service. Markmix Digital never receives your vault.</li>
         <li><strong>Data-breach check.</strong> Sends only the first 5 characters of a hash of each password to Have I Been Pwned's range search. The match is made on your device.</li>
         <li><strong>Feedback.</strong> When you use "Send feedback", the message, and the name, email address, app version and platform if you include them, are sent to Markmix Digital (hello@lordbismark.me) so we can read and answer it.</li>
       </ul>
@@ -45,6 +45,10 @@
 
       <h2>Microsoft OneDrive and Dropbox</h2>
       <p>MXPass asks for permission to read and write files so you can open vaults you already keep there, and to read your account's email address to show which account is connected. It only ever opens <code>.kdbx</code> vault files, and only to open, save and sync them.</p>
+
+      <h2>MEGA</h2>
+      <p>MEGA doesn't offer a "Sign in with MEGA" page for other apps, so you sign in with your MEGA email and password (and two-factor code, if you use one) inside MXPass. <strong>Your MEGA password never leaves your device.</strong> MXPass signs you in to MEGA directly from your device, the same way mega.nz does: your password is turned into an encryption key on your device, and MEGA's servers only receive a login proof made from it, never the password itself. Nothing about your MEGA account is sent to Markmix Digital, and the lordbismark.me helper isn't used for MEGA at all.</p>
+      <p>The password isn't saved. MXPass keeps only MEGA's sign-in session on your device so you don't have to sign in again. Disconnecting MEGA in Settings signs your device out of MEGA, which ends that session. MXPass only opens <code>.kdbx</code> vault files in your MEGA Cloud Drive; when it saves one, the previous version goes to your MEGA Rubbish Bin, where you can restore it.</p>
 
       <h2>Children</h2>
       <p>MXPass isn't directed at children under 13 and doesn't knowingly collect anything from them.</p>
