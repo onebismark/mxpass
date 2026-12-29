@@ -1,8 +1,10 @@
-// Cloud providers. This module runs ONLY in the cloud bridge page (cloud.html), never in the vault app.
-// It moves encrypted .kdbx bytes to and from the provider the user connected. Sign-in tokens and
-// WebDAV credentials are kept in this browser (IndexedDB) and are never sent anywhere except to
-// the provider they belong to.
-import { clientId, cloudUrl, PROVIDERS } from './config.js';
+// Cloud providers. Web version: runs only in the connector page (cloud.html). Apps: runs in the app and
+// talks through the app's own HTTP client (see net.js). Either way it only moves encrypted .kdbx bytes.
+// Sign-in tokens and WebDAV passwords are kept on this device (IndexedDB). Tokens go only to the provider
+// they belong to, and, when a sign-in needs renewing, to MXPass's sign-in helper (config.js BROKER),
+// which adds the app secret and passes the new token straight back without keeping anything.
+import { BROKER, PROVIDERS } from './config.js';
+import { http } from './net.js';
 
 // ---------- token store ----------
 const DB = 'mxpass-cloud';
@@ -46,7 +48,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function request(url, opts = {}, what = 'Request') {
   let res;
   for (let attempt = 0; ; attempt++) {
-    try { res = await fetch(url, { ...opts, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' }); } catch {
+    try { res = await http(url, { ...opts, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' }); } catch {
       if (navigator.onLine !== false && attempt < 2) { await sleep(800 * (attempt + 1)); continue; }
       throw new CloudError(navigator.onLine === false ? 'You are offline.' : `${what} failed: the server could not be reached (network or CORS).`, 'offline');
     }
@@ -75,75 +77,74 @@ async function request(url, opts = {}, what = 'Request') {
 const form = (o) => new URLSearchParams(o);
 const kdbx = (name) => /\.kdbx$/i.test(name || '');
 
-// ---------- sign-in (runs in the popup window) ----------
-const AUTH = {
-  dropbox: { url: 'https://www.dropbox.com/oauth2/authorize', token: 'https://api.dropboxapi.com/oauth2/token', pkce: true, extra: { token_access_type: 'offline' } },
-  onedrive: { url: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize', token: 'https://login.microsoftonline.com/common/oauth2/v2.0/token', pkce: true, scope: 'Files.ReadWrite User.Read offline_access', extra: { response_mode: 'query', prompt: 'select_account' } },
-  // Google web clients can't use PKCE without a secret, so Drive uses the token flow (re-sign-in after about an hour).
-  gdrive: { url: 'https://accounts.google.com/o/oauth2/v2/auth', implicit: true, scope: 'https://www.googleapis.com/auth/drive', extra: { include_granted_scopes: 'true', prompt: 'select_account' } },
-};
-
-export async function beginSignIn(provider) {
-  const a = AUTH[provider];
-  const id = clientId(provider);
-  if (!a) throw new CloudError('Unknown provider');
-  if (!id) throw new CloudError(`${PROVIDERS[provider].name} isn't set up yet. Add an app key in MXPass Settings → Cloud storage.`, 'setup');
-  const state = rand(16);
-  const p = { client_id: id, redirect_uri: cloudUrl(), state, ...a.extra };
-  if (a.scope) p.scope = a.scope;
-  const pending = { provider, state };
-  if (a.implicit) p.response_type = 'token';
-  else {
-    p.response_type = 'code';
-    const verifier = rand(48);
-    pending.verifier = verifier;
-    p.code_challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
-    p.code_challenge_method = 'S256';
+// ---------- sign-in ----------
+// 1. startSignIn: make a random state + PKCE pair, ask the sign-in helper for the provider's sign-in page.
+// 2. The person signs in on that page (a browser tab, or the phone's browser).
+// 3. waitSignIn: ask the helper every 2 seconds until the sign-in is there, then keep the tokens here.
+// The one-time code is useless without the PKCE verifier, which never leaves this device until it's used.
+async function broker(path, opts = {}) {
+  let res;
+  try { res = await fetch(`${BROKER}/${path}`, { ...opts, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' }); } catch {
+    throw new CloudError(navigator.onLine === false ? 'You are offline.' : 'MXPass\'s sign-in helper could not be reached. Check your internet connection.', 'offline');
   }
-  sessionStorage.setItem('mxpass.cloud.pending', JSON.stringify(pending));
-  location.assign(`${a.url}?${form(p)}`);
+  const j = await res.json().catch(() => ({}));
+  return { res, j };
 }
 
-/** Called on the redirect back to cloud.html. Returns the provider that was connected. */
-export async function finishSignIn() {
-  const pending = JSON.parse(sessionStorage.getItem('mxpass.cloud.pending') || 'null');
-  sessionStorage.removeItem('mxpass.cloud.pending');
-  const q = new URLSearchParams(location.search);
-  const frag = new URLSearchParams(location.hash.slice(1));
-  history.replaceState(null, '', location.pathname); // drop the code/token from the address bar
-  const err = q.get('error_description') || q.get('error') || frag.get('error');
-  if (err) throw new CloudError(`Sign-in was cancelled or failed: ${err}`);
-  const state = q.get('state') || frag.get('state');
-  if (!pending || !state || state !== pending.state) throw new CloudError('Sign-in could not be verified. Please try again.');
-  const provider = pending.provider;
-  const a = AUTH[provider];
-  let tok;
-  if (a.implicit) {
-    tok = { access_token: frag.get('access_token'), expires_in: +frag.get('expires_in') || 3600 };
-    if (!tok.access_token) throw new CloudError('No access token was returned.');
-  } else {
-    const body = { client_id: clientId(provider), grant_type: 'authorization_code', code: q.get('code'), redirect_uri: cloudUrl(), code_verifier: pending.verifier };
-    if (a.scope) body.scope = a.scope;
-    tok = await (await request(a.token, { method: 'POST', body: form(body) }, 'Sign-in')).json();
+/** Which providers can be connected right now (those set up on the sign-in helper), plus WebDAV. */
+export async function availableProviders() {
+  const { res, j } = await broker('providers');
+  if (!res.ok) throw new CloudError(j.error || 'Could not load the list of cloud services.', 'offline');
+  return [...(j.providers || []).filter((p) => PROVIDERS[p]), 'webdav'];
+}
+
+export async function startSignIn(provider) {
+  if (!PROVIDERS[provider]?.oauth) throw new CloudError('Unknown cloud service');
+  const state = `${provider}.${rand(32)}`;
+  const verifier = rand(48);
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const { res, j } = await broker(`start?${form({ state, challenge })}`);
+  if (!res.ok) throw new CloudError(j.code === 'setup' ? `${PROVIDERS[provider].name} isn't available yet.` : j.error || 'Could not start signing in.', j.code || 'error');
+  return { url: j.url, state, verifier };
+}
+
+const waiting = new Map();
+export function cancelSignIn(state) { waiting.get(state)?.(); }
+
+/** Wait (up to 10 minutes) for the person to finish signing in, then save the account. */
+export async function waitSignIn(provider, state, verifier) {
+  let cancelled = false;
+  waiting.set(state, () => { cancelled = true; });
+  try {
+    const until = Date.now() + 10 * 60_000;
+    while (Date.now() < until) {
+      if (cancelled) throw new CloudError('cancelled', 'cancelled');
+      let r;
+      try { r = await broker('finish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state, verifier }) }); } catch (e) {
+        if (e.code === 'offline') { await sleep(3000); continue; } // keep waiting through brief drops
+        throw e;
+      }
+      if (r.res.status === 202) { await sleep(document.visibilityState === 'visible' ? 2000 : 4000); continue; }
+      if (!r.res.ok) throw new CloudError(r.j.error || 'Sign-in failed.', r.j.code === 'cancelled' ? 'denied' : 'error');
+      const tok = r.j;
+      const rec = { provider, acct: 'default', token: tok.access_token, refresh: tok.refresh_token || null, expires: Date.now() + (tok.expires_in || 3600) * 1000 - 60000 };
+      rec.label = await PROV[provider].whoami(rec).catch(() => PROVIDERS[provider].name);
+      await accounts.put(rec);
+      return { provider, label: rec.label };
+    }
+    throw new CloudError('Sign-in timed out. Please try again.', 'timeout');
+  } finally {
+    waiting.delete(state);
   }
-  const rec = { provider, acct: 'default', token: tok.access_token, refresh: tok.refresh_token || null, expires: Date.now() + (tok.expires_in || 3600) * 1000 - 60000 };
-  rec.label = await PROV[provider].whoami(rec).catch(() => PROVIDERS[provider].name);
-  await accounts.put(rec);
-  return { provider, label: rec.label };
 }
 
 async function token(rec) {
   if (rec.token && Date.now() < rec.expires) return rec.token;
-  const a = AUTH[rec.provider];
-  if (!rec.refresh || a.implicit) throw new CloudError(`${PROVIDERS[rec.provider].name} sign-in expired. Reconnect to continue.`, 'auth');
-  const body = { client_id: clientId(rec.provider), grant_type: 'refresh_token', refresh_token: rec.refresh };
-  if (a.scope) body.scope = a.scope;
-  let t;
-  try { t = await (await request(a.token, { method: 'POST', body: form(body) }, 'Refreshing sign-in')).json(); } catch (e) {
-    if (e.code === 'offline') throw e;
-    throw new CloudError(`${PROVIDERS[rec.provider].name} sign-in expired. Reconnect to continue.`, 'auth');
-  }
-  Object.assign(rec, { token: t.access_token, refresh: t.refresh_token || rec.refresh, expires: Date.now() + (t.expires_in || 3600) * 1000 - 60000 });
+  const name = PROVIDERS[rec.provider].name;
+  if (!rec.refresh) throw new CloudError(`${name} sign-in expired. Reconnect to continue.`, 'auth');
+  const { res, j } = await broker('refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: rec.provider, refresh_token: rec.refresh }) });
+  if (!res.ok) throw new CloudError(j.code === 'auth' ? `${name} sign-in expired. Reconnect to continue.` : j.error || 'Could not renew the sign-in.', j.code === 'auth' ? 'auth' : 'offline');
+  Object.assign(rec, { token: j.access_token, refresh: j.refresh_token || rec.refresh, expires: Date.now() + (j.expires_in || 3600) * 1000 - 60000 });
   await accounts.put(rec);
   return rec.token;
 }
@@ -186,6 +187,7 @@ const dropbox = {
   create(rec, name, data) { return this.upload(rec, `/${name}`, data, 'add'); },
 };
 
+// Google Drive uses the drive.file permission: MXPass sees only files it created or opened, nothing else.
 const GD = 'https://www.googleapis.com/drive/v3';
 const GDU = 'https://www.googleapis.com/upload/drive/v3';
 const gdrive = {
@@ -220,7 +222,11 @@ const gdrive = {
   async create(rec, name, data) {
     const boundary = `mxpass${rand(8)}`;
     const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, mimeType: 'application/octet-stream' })}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`;
-    const body = new Blob([head, data, `\r\n--${boundary}--`]);
+    const enc = new TextEncoder();
+    const parts = [enc.encode(head), new Uint8Array(data), enc.encode(`\r\n--${boundary}--`)];
+    const body = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let off = 0;
+    for (const p of parts) { body.set(p, off); off += p.length; }
     const r = await request(`${GDU}/files?uploadType=multipart&fields=id,name,modifiedTime,size,version`, { method: 'POST', headers: { ...(await bearer(rec)), 'Content-Type': `multipart/related; boundary=${boundary}` }, body }, 'Uploading to Google Drive');
     return this.meta(await r.json());
   },
@@ -261,7 +267,8 @@ const onedrive = {
   },
 };
 
-// WebDAV (Nextcloud, ownCloud, Synology, Apache…). The server must allow CORS from this site.
+// WebDAV (Nextcloud, ownCloud, Synology, Apache…). In the web version the server must allow CORS from
+// this site; the Windows and Android apps don't need that.
 const webdav = {
   auth: (rec) => (rec.user ? { Authorization: basic(rec.user, rec.pass || '') } : {}),
   folder: (rec) => (kdbx(rec.url) ? rec.url.replace(/[^/]*$/, '') : rec.url.replace(/\/?$/, '/')),
@@ -301,7 +308,7 @@ const webdav = {
     let url = new URL(encodeURIComponent(name), this.folder(rec)).href;
     // Don't overwrite an existing file: add " (2)", " (3)"…
     for (let i = 2; i < 50; i++) {
-      const exists = await fetch(url, { method: 'HEAD', headers: this.auth(rec), credentials: 'omit', cache: 'no-store' }).then((r) => r.ok, () => false);
+      const exists = await http(url, { method: 'HEAD', headers: this.auth(rec), credentials: 'omit', cache: 'no-store' }).then((r) => r.ok, () => false);
       if (!exists) break;
       url = new URL(encodeURIComponent(name.replace(/(\.kdbx)?$/i, ` (${i})$1`)), this.folder(rec)).href;
     }
@@ -316,7 +323,7 @@ export const PROV = { dropbox, gdrive, onedrive, webdav };
 
 export async function accountFor(provider, acct = 'default') {
   const rec = await accounts.get(provider, acct);
-  if (!rec) throw new CloudError(`${PROVIDERS[provider]?.name || provider} is not connected. Connect it in Settings → Cloud storage.`, 'auth');
+  if (!rec) throw new CloudError(`${PROVIDERS[provider]?.name || provider} is not connected. Connect it in Settings → Cloud sync.`, 'auth');
   return rec;
 }
 

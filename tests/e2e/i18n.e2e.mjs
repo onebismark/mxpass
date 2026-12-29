@@ -20,7 +20,7 @@ for (const [code, L] of Object.entries(LANGS)) {
   const attrs = await page.evaluate(() => [document.documentElement.lang, document.documentElement.dir]);
   if (attrs[0] !== code || attrs[1] !== L.dir) throw new Error(`${code}: html lang/dir = ${attrs}`);
   await page.getByRole('button', { name: L.open }).waitFor();
-  await page.locator('.welcome-actions .btn').nth(2).click(); // demo
+  await page.locator('.welcome-actions .row .btn').nth(1).click(); // demo
   await page.waitForSelector('.vault .entry');
   await page.locator('.entry').filter({ hasText: 'GitHub' }).first().click();
   await page.waitForSelector(`.detail .kv .k >> text=${L.username}`);

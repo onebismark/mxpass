@@ -216,7 +216,7 @@ export function settingsModal() {
     device.supported ? chk('rememberKeyFiles', 'Remember key files on this device (less secure)', async (on) => { if (!on) { await device.forgetAllKeyFiles().catch(() => {}); toast('Remembered key files deleted'); } }) : null,
     recent.supported ? chk('rememberRecent', 'Remember recently opened files (file locations only)', (on) => recent.setEnabled(on)) : null,
     isAndroidApp ? h('div', { class: 'stack', ref: (el) => import('./androidui.js').then((m) => put(el, m.autofillSection(chk))) }) : null,
-    isAndroidApp ? null : h('div', { class: 'stack', ref: (el) => import('./cloudui.js').then((m) => put(el, m.cloudSettingsSection())) }),
+    h('div', { class: 'stack', ref: (el) => import('./cloudui.js').then((m) => put(el, m.cloudSettingsSection())) }),
     updatesSection(),
     offline.state.supported ? [
       h('h3', { class: 'sec-title' }, 'Offline app'),
@@ -261,7 +261,7 @@ export function aboutModal() {
     h('div', { class: 'row gap' }, logo(48), h('div', null, h('h3', null, `MXPass ${VERSION}`), h('p', { class: 'muted' }, 'Made by Markmix Digital'))),
     h('ul', { class: 'facts' },
       h('li', null, S.settings.cloud
-        ? 'Cloud storage is on: a separate connector page reaches only the cloud accounts you connected, and only with the encrypted vault file. The vault app itself stays blocked from the network.'
+        ? 'Cloud sync is on: MXPass reaches only the cloud accounts you connected, and only with the encrypted vault file.'
         : 'Offline. Your vaults never leave your device, and the Content Security Policy blocks every outside address except lordbismark.me, used only for update checks you turned on and feedback you send.'),
       h('li', null, 'Opens KeePass KDBX 3.1 / 4.x and KeePass 1.x (.kdb) files, and saves KDBX 4, the same format KeePass, KeePassXC and KeePassDX use.'),
       h('li', null, 'Argon2id / Argon2d / AES-KDF, ChaCha20 or AES-256, HMAC-SHA256 integrity.'),

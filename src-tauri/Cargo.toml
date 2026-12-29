@@ -1,6 +1,6 @@
 [package]
 name = "mxpass"
-version = "1.7.0"
+version = "1.8.0"
 description = "MXPass: private, offline KeePass-compatible password manager"
 authors = ["Markmix Digital"]
 license = "MIT"
@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 tauri-plugin-mxandroid = { path = "plugins/mxandroid" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+tauri-plugin-http = "2"
 serde = { version = "1", features = ["derive"] }
 
 # YubiKey challenge-response (HID feature reports). Windows only; elsewhere the commands report no device.

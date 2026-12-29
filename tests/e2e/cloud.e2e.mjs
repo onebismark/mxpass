@@ -1,5 +1,6 @@
-// MXPass optional cloud storage, end to end, with fake Dropbox and WebDAV servers (no real network).
+// MXPass optional cloud sync, end to end, with fake Dropbox, WebDAV and sign-in helper (no real network).
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
@@ -61,8 +62,11 @@ await ctx.route(/^https:\/\/(www\.dropbox\.com|api\.dropboxapi\.com|content\.dro
   if (url.host === 'www.dropbox.com') {
     // authorize → straight back to the redirect URI with a code
     const p = url.searchParams;
-    if (p.get('client_id') !== 'test-app-key' || p.get('code_challenge_method') !== 'S256') return route.fulfill({ status: 400, body: 'bad request' });
-    return route.fulfill({ status: 302, headers: { location: `${p.get('redirect_uri')}?code=CODE123&state=${p.get('state')}` } });
+    if (p.get('client_id') !== 'mx-app-key' || p.get('code_challenge_method') !== 'S256' || p.get('redirect_uri') !== `${BROKER}/callback`) return route.fulfill({ status: 400, body: 'bad request' });
+    // Like the real page after "Allow": go on to the redirect URI. A fresh navigation (not a faked 302), so
+    // the fake sign-in helper below receives it.
+    const back = `${p.get('redirect_uri')}?code=CODE123&state=${encodeURIComponent(p.get('state'))}`;
+    return route.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: `<!doctype html><title>Dropbox</title><script>location.replace(${JSON.stringify(back)})</script>` });
   }
   const json = (o) => route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(o) });
   const auth = req.headers().authorization;
@@ -94,6 +98,47 @@ await ctx.route(/^https:\/\/(www\.dropbox\.com|api\.dropboxapi\.com|content\.dro
   return route.fulfill({ status: 404, headers: CORS, body: 'nope' });
 });
 
+// ---------- fake MXPass sign-in helper (lordbismark.me/api/mxpass/oauth) ----------
+// Behaves like the real one: start → provider page → callback parks the code → finish checks PKCE.
+const BROKER = 'https://lordbismark.me/api/mxpass/oauth';
+const parked = new Map(); // state → { code, challenge }
+const challenges = new Map();
+const brokerCalls = [];
+await ctx.route(/^https:\/\/lordbismark\.me\/api\/mxpass\//, async (route) => {
+  const req = route.request();
+  const url = new URL(req.url());
+  const H = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'content-type': 'application/json' };
+  if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: H });
+  const path = url.pathname.replace('/api/mxpass/oauth/', '');
+  brokerCalls.push(path);
+  const j = (o, status = 200) => route.fulfill({ status, headers: H, body: JSON.stringify(o) });
+  if (url.pathname === '/api/mxpass/latest') return j({ version: '0.0.1' });
+  if (path === 'providers') return j({ providers: ['dropbox'] });
+  if (path === 'start') {
+    const state = url.searchParams.get('state'); const challenge = url.searchParams.get('challenge');
+    if (!/^dropbox\.[A-Za-z0-9_-]{32,}$/.test(state) || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return j({ error: 'bad' }, 400);
+    challenges.set(state, challenge);
+    return j({ url: `https://www.dropbox.com/oauth2/authorize?${new URLSearchParams({ client_id: 'mx-app-key', redirect_uri: `${BROKER}/callback`, response_type: 'code', state, code_challenge: challenge, code_challenge_method: 'S256', token_access_type: 'offline' })}` });
+  }
+  if (path === 'callback') {
+    const state = url.searchParams.get('state');
+    parked.set(state, { code: url.searchParams.get('code') });
+    return route.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>Dropbox connected</title><p>Dropbox connected. You can close this page and go back to MXPass.' });
+  }
+  if (path === 'finish') {
+    const { state, verifier } = JSON.parse(req.postData() || '{}');
+    const p = parked.get(state);
+    if (!p) return j({ pending: true }, 202);
+    parked.delete(state);
+    const s256 = createHash('sha256').update(verifier).digest('base64url');
+    if (s256 !== challenges.get(state)) return j({ error: 'PKCE check failed' }, 400);
+    if (p.code !== 'CODE123') return j({ error: 'bad code' }, 400);
+    return j({ access_token: 'AT1', refresh_token: 'RT1', expires_in: 14400 });
+  }
+  if (path === 'refresh') return j({ access_token: 'AT1', expires_in: 14400 });
+  return j({ error: 'nope' }, 404);
+});
+
 const page = await ctx.newPage();
 const errors = [];
 const watch = (p) => { p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED|Framing '.*\/cloud'|frame-src 'none'/.test(m.text())) errors.push(m.text()); }); };
@@ -107,7 +152,6 @@ const settings = async () => { await page.getByTitle('Menu', { exact: true }).cl
 // 1. Off by default: no cloud UI, frames forbidden for the page's lifetime
 await page.goto(`${ORIGIN}/`);
 await page.waitForSelector('.welcome-card h1');
-if (await page.getByRole('button', { name: 'Open from cloud' }).count()) throw new Error('cloud button visible while off');
 const lockMeta = await page.evaluate(() => [...document.querySelectorAll('meta[http-equiv="Content-Security-Policy"]')].map((m) => m.content).join(' | '));
 if (!lockMeta.includes("frame-src 'none'")) throw new Error('lockdown meta missing');
 const blocked = await page.evaluate((src) => new Promise((resolve) => {
@@ -118,34 +162,37 @@ const blocked = await page.evaluate((src) => new Promise((resolve) => {
 if (!/frame-src|child-src/.test(blocked)) throw new Error(`cloud frame not blocked while off: ${blocked}`);
 const swOk = await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
 if (!swOk) throw new Error('service worker blocked');
-step(`off by default: no cloud UI; the page can't load the connector (${blocked} blocked); offline worker still runs`);
+if (brokerCalls.length) throw new Error('cloud requests while off');
+step(`off by default: the page can't load the connector (${blocked} blocked); offline worker still runs; no cloud requests`);
 
-// 2. Turn it on in Settings (needs a vault open for the menu → use the demo)
-await page.getByRole('button', { name: 'Demo' }).click();
-await page.waitForSelector('.vault');
-await settings();
-await page.locator('.modal').getByText('Use cloud storage (optional)').click();
-await page.getByRole('button', { name: 'Turn on' }).click();
-await page.getByRole('button', { name: 'Reload now' }).click();
-await page.waitForSelector('.welcome-card h1, .vault');
-if (await page.locator('.vault').count()) { await page.getByTitle('Menu', { exact: true }).click(); await page.getByRole('button', { name: /^Close (vault|all vaults)/ }).click(); const d = page.getByRole('button', { name: /without saving|Discard/i }); if (await d.count()) await d.click(); }
-await page.waitForSelector('text=Open from cloud');
-const metaOn = await page.evaluate(() => [...document.querySelectorAll('meta[http-equiv="Content-Security-Policy"]')].map((m) => m.content).join(' | '));
-if (metaOn.includes("frame-src 'none'")) throw new Error('still locked after enabling');
-step('turned on (with confirmation + reload): "Open from cloud" shown');
+// 2. Turning it on asks the user to accept that it needs an internet connection
+await page.getByRole('button', { name: 'Open from cloud' }).click();
+await page.waitForSelector('.modal >> text=Cloud sync needs an internet connection');
+const turnOn = page.locator('.modal').getByRole('button', { name: 'Turn on cloud sync' });
+if (!(await turnOn.isDisabled())) throw new Error('could turn on without agreeing');
+await shot('00-consent');
+await page.getByRole('button', { name: 'Not now' }).click();
+if (await page.evaluate(() => JSON.parse(localStorage.getItem('mxpass.settings') || '{}').cloud)) throw new Error('turned on after "Not now"');
+await page.getByRole('button', { name: 'Open from cloud' }).click();
+await page.locator('.modal .consent-check input').check();
+await turnOn.click();
+await page.waitForSelector('.welcome-card h1');
+await page.waitForFunction(() => ![...document.querySelectorAll('meta[http-equiv="Content-Security-Policy"]')].some((m) => m.content.includes("frame-src 'none'")), null, { timeout: 15000 });
+const st = await page.evaluate(() => JSON.parse(localStorage.getItem('mxpass.settings')));
+if (!st.cloud || !st.cloudConsentAt) throw new Error('consent not recorded');
+step('turning on needs the "uses my internet connection" agreement; then it reloads unlocked');
 
-// 3. Connect Dropbox with an app key via the popup
+// 3. Connect Dropbox: tap it, sign in on Dropbox's page, MXPass finishes by itself
 await page.getByRole('button', { name: 'Open from cloud' }).click();
 await page.waitForSelector('.modal >> text=No cloud account is connected yet');
-const dbxBtn = page.locator('.modal').getByRole('button', { name: 'Dropbox' });
-if (!(await dbxBtn.isDisabled())) throw new Error('Dropbox should need an app key');
-await page.keyboard.press('Escape');
-await page.evaluate(() => localStorage.setItem('mxpass.cloud.keys', JSON.stringify({ dropbox: 'test-app-key' })));
-await page.getByRole('button', { name: 'Open from cloud' }).click();
 const [popup] = await Promise.all([ctx.waitForEvent('page'), page.locator('.modal').getByRole('button', { name: 'Dropbox' }).click()]);
-await page.waitForSelector('.toast >> text=Dropbox connected: alice@example.com', { timeout: 15000 });
+await page.waitForSelector('.toast >> text=Dropbox connected: alice@example.com', { timeout: 40000 }).catch(async (e) => {
+  console.log('DBG broker calls:', brokerCalls, 'toasts:', await page.locator('.toast').allTextContents(), 'popup:', popup.isClosed() ? 'closed' : popup.url());
+  throw e;
+});
 await popup.waitForEvent('close', { timeout: 5000 }).catch(() => {});
-step('Dropbox connected through the sign-in window (PKCE), app never sees the token');
+if (!brokerCalls.includes('finish')) throw new Error('sign-in helper not used');
+step('Dropbox connected: its own sign-in page, code collected by the helper, PKCE checked; no app key needed');
 await page.waitForSelector('.modal >> text=No .kdbx files found here');
 await page.keyboard.press('Escape');
 
@@ -216,6 +263,12 @@ await pill.click();
 await page.waitForSelector('.toast >> text=is up to date');
 step('sync status shows "Synced just now"; Sync now pulled an entry added on another device');
 
+// 6d. Real-time: a change made on another device shows up on its own, without pressing anything
+Object.assign(remote, { data: await addEntry(remote.data, P, 'From laptop'), modified: Date.now(), rev: ++revSeq });
+const t0 = Date.now();
+await page.waitForSelector('.entry >> text=From laptop', { timeout: 25000 });
+step(`real-time: another device's change appeared by itself after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+
 // 7. Offline: save stays on the device, uploads when back online
 dbxDown = true;
 await page.locator('.new-entry').click();
@@ -266,8 +319,8 @@ await page.waitForSelector('text=Open from cloud');
 await page.getByRole('button', { name: 'Demo' }).click();
 await page.waitForSelector('.vault');
 await settings();
-await page.waitForSelector('.modal >> text=Add server');
-await page.getByRole('button', { name: 'Add server' }).click();
+await page.waitForSelector('.modal .cloud-tile >> text=Nextcloud / WebDAV');
+await page.locator('.modal .cloud-tile').filter({ hasText: 'Nextcloud / WebDAV' }).getByRole('button', { name: 'Connect' }).click();
 const wd = page.locator('.modal').last();
 await wd.locator('input[type=url]').fill(`${DAV}/dav/vaults/`);
 await wd.locator('label').filter({ hasText: 'Username' }).locator('input').fill('alice');
@@ -279,7 +332,7 @@ await page.keyboard.press('Escape');
 await page.getByTitle('Menu', { exact: true }).click();
 await page.getByRole('button', { name: 'Save to cloud…' }).click();
 await page.getByRole('button', { name: /WebDAV · alice/ }).click();
-await page.waitForSelector('.toast >> text=Saved to WebDAV');
+await page.waitForSelector('.toast >> text=Saved to Nextcloud / WebDAV');
 if (!dav.has('/dav/vaults/Demo.kdbx')) throw new Error(`webdav upload missing: ${[...dav.keys()]}`);
 await page.getByTitle('Menu', { exact: true }).click();
 await page.getByRole('button', { name: 'Open from cloud…' }).click();
@@ -296,13 +349,13 @@ step(`${external.length} cloud requests, all made by the connector page (0 by th
 
 // 12. Turn off again → back to fully blocked
 await settings();
-await page.locator('.modal').getByText('Use cloud storage (optional)').click();
-await page.getByRole('button', { name: 'Reload now' }).click();
+await page.getByRole('button', { name: 'Turn off cloud sync' }).click();
+await page.locator('.modal').last().getByRole('button', { name: 'Turn off' }).click();
 await page.waitForSelector('.welcome-card h1, .vault');
+await page.waitForFunction(() => [...document.querySelectorAll('meta[http-equiv="Content-Security-Policy"]')].some((m) => m.content.includes("frame-src 'none'")), null, { timeout: 15000 });
 const offMeta = await page.evaluate(() => [...document.querySelectorAll('meta[http-equiv="Content-Security-Policy"]')].map((m) => m.content).join(' | '));
 if (!offMeta.includes("frame-src 'none'")) throw new Error('not locked after turning off');
-if (await page.getByRole('button', { name: 'Open from cloud' }).count()) throw new Error('cloud UI still visible');
-step('turned off: cloud UI gone and the connector is blocked again');
+step('turned off: the connector is blocked again');
 
 console.log('errors:', errors.length ? errors : 'none');
 await browser.close(); srv.close(); davServer.close();
