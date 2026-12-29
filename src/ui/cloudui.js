@@ -139,6 +139,21 @@ async function renderAccounts(list) {
   else if (!avail.some((p) => PROVIDERS[p]?.oauth)) put(list, h('p', { class: 'muted small' }, 'Google Drive, OneDrive and Dropbox will appear here as soon as they\'re switched on.'));
 }
 
+/** Google's file picker, with a small waiting dialog. Call from a click. Resolves with the picked files. */
+function pickFromDrive(a) {
+  const p = cloud.pick(a.acct);
+  const app = !useBridge();
+  const close = modal('Choose from Google Drive', h('div', { class: 'stack' },
+    h('div', { class: 'connect-wait' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('strong', null, 'Waiting for you to choose a vault…')),
+    h('p', { class: 'muted' }, app
+      ? 'Your browser opened Google Drive. Tap your .kdbx vault, then come back to MXPass: it opens the vault by itself.'
+      : 'Tap your .kdbx vault in the Google Drive window. MXPass opens it by itself.'),
+    h('p', { class: 'muted small' }, 'MXPass gets access to the vault you choose, nothing else in your Drive.'),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => cloud.pick.cancel?.() }, 'Cancel'))),
+  { onClose: () => cloud.pick.cancel?.() });
+  return p.then((r) => { close(); return r; }, (e) => { close(); if (e.code !== 'cancelled') toast(e.message, 'error'); throw e; });
+}
+
 /** Sign in on the provider's own page, with a small waiting dialog. Call from a click. */
 export function connectFlow(provider) {
   const name = cloud.providerName(provider);
@@ -261,17 +276,25 @@ export function openFromCloudModal() {
         }
         const files = (await cloud.list(a.provider, a.acct)).sort((x, y) => (y.modified || 0) - (x.modified || 0));
         clear(body);
-        const gHint = a.provider === 'gdrive' ? h('p', { class: 'muted small' }, 'Google Drive shows only vaults MXPass saved there. To move a vault that\'s already in Drive: download it, open it in MXPass, then choose Save to cloud → Google Drive.') : null;
-        if (!files.length) return put(body, h('p', { class: 'muted' }, 'No .kdbx files found here.'), gHint);
+        const openFile = async (f, b) => {
+          if (b) b.disabled = true;
+          try { finish(await cloud.read({ cloud: a.provider, acct: a.acct, id: f.id, name: f.name, path: f.path })); }
+          catch (ex) { toast(ex.message, 'error'); if (b) b.disabled = false; }
+        };
+        let gHint = null;
+        if (a.provider === 'gdrive') {
+          const canPick = (await cloud.available().catch(() => [])).includes('gdrive-picker');
+          gHint = canPick
+            ? h('div', { class: 'stack' },
+              h('p', { class: 'muted small' }, files.length
+                ? 'Vault already in your Drive but not listed? MXPass only sees vaults you saved with it or choose here:'
+                : 'MXPass only sees vaults you saved with it or choose from your Drive. Choose yours:'),
+              h('button', { class: `btn ${files.length ? '' : 'primary '}wide`, onclick: () => pickFromDrive(a).then((picked) => { if (picked?.length) openFile(picked[0]); }, () => {}) }, icon('cloud', 15), 'Choose from Google Drive…'))
+            : h('p', { class: 'muted small' }, 'Google Drive shows only vaults MXPass saved there. To move a vault that\'s already in Drive: download it, open it in MXPass, then choose Save to cloud → Google Drive.');
+        }
+        if (!files.length) return put(body, a.provider === 'gdrive' ? null : h('p', { class: 'muted' }, 'No .kdbx files found here.'), gHint);
         put(body, gHint);
-        put(body, files.map((f) => h('button', { class: 'recent-open cloud-file', onclick: async (e) => {
-          const b = e.currentTarget;
-          b.disabled = true;
-          try {
-            const opened = await cloud.read({ cloud: a.provider, acct: a.acct, id: f.id, name: f.name, path: f.path });
-            finish(opened);
-          } catch (ex) { toast(ex.message, 'error'); b.disabled = false; }
-        } }, icon('database', 16), h('span', { class: 'gname' }, f.name),
+        put(body, files.map((f) => h('button', { class: 'recent-open cloud-file', onclick: (e) => openFile(f, e.currentTarget) }, icon('database', 16), h('span', { class: 'gname' }, f.name),
         h('span', { class: 'muted small cloud-meta' }, [f.path && f.path !== f.name ? f.path : '', f.modified ? fmtDate(f.modified, true) : '', f.size ? humanSize(f.size) : ''].filter(Boolean).join(' · ')))));
       } catch (ex) {
         clear(body);

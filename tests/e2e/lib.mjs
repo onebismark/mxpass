@@ -14,13 +14,14 @@ await mkdir(OUT, { recursive: true });
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 
 /** Serve a build like Vercel does (/cloud → cloud.html). Returns { origin, close }. */
-export function serve(dir = DIST, port = 0) {
+/** extraHeaders: e.g. the site's real Cross-Origin-Opener-Policy, for tests of windows MXPass opens. */
+export function serve(dir = DIST, port = 0, extraHeaders = {}) {
   return new Promise((ok) => {
     const s = createServer(async (req, res) => {
       let p = decodeURIComponent(req.url.split('?')[0]);
       if (p === '/cloud') p = '/cloud.html';
       p = join(dir, p.replace(/\/$/, '/index.html'));
-      try { const b = await readFile(p); res.writeHead(200, { 'content-type': MIME[extname(p)] || 'application/octet-stream' }); res.end(b); } catch { res.writeHead(404); res.end(); }
+      try { const b = await readFile(p); res.writeHead(200, { 'content-type': MIME[extname(p)] || 'application/octet-stream', ...extraHeaders }); res.end(b); } catch { res.writeHead(404); res.end(); }
     }).listen(port, '127.0.0.1', () => ok({ origin: `http://localhost:${s.address().port}`, port: s.address().port, close: () => s.close() }));
   });
 }

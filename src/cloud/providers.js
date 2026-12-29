@@ -91,11 +91,49 @@ async function broker(path, opts = {}) {
   return { res, j };
 }
 
-/** Which providers can be connected right now (those set up on the sign-in helper), plus WebDAV. */
+/** Which providers can be connected right now (those set up on the sign-in helper), plus WebDAV.
+ *  'gdrive-picker' is listed too when choosing existing Drive files is switched on. */
 export async function availableProviders() {
   const { res, j } = await broker('providers');
   if (!res.ok) throw new CloudError(j.error || 'Could not load the list of cloud services.', 'offline');
-  return [...(j.providers || []).filter((p) => PROVIDERS[p]), 'mega', 'webdav'];
+  return [...(j.providers || []).filter((p) => PROVIDERS[p]), 'mega', 'webdav', ...(j.gdrivePicker ? ['gdrive-picker'] : [])];
+}
+
+// ---------- Google Drive: hand MXPass a vault that's already in Drive ----------
+// With drive.file, MXPass only sees files it created or that the person picks in Google's own file picker.
+// startPick: a page on the sign-in helper shows Google's picker, given this account's token and a random
+// state in the address's #fragment (never sent to any server). waitPick: collect the picked file IDs.
+export async function startPick(acct) {
+  const rec = await accountFor('gdrive', acct);
+  if (!rec) throw new CloudError('Google Drive is not connected.', 'auth');
+  const tok = await token(rec);
+  const state = `gdrive.${rand(32)}`;
+  return { url: `${BROKER}/picker#${form({ state, token: tok })}`, state };
+}
+export async function waitPick(acct, state) {
+  let cancelled = false;
+  waiting.set(state, () => { cancelled = true; });
+  try {
+    const until = Date.now() + 10 * 60_000;
+    while (Date.now() < until) {
+      if (cancelled) throw new CloudError('cancelled', 'cancelled');
+      let r;
+      try { r = await broker('pickresult', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state }) }); } catch (e) {
+        if (e.code === 'offline') { await sleep(3000); continue; }
+        throw e;
+      }
+      if (r.res.status === 202) { await sleep(document.visibilityState === 'visible' ? 1500 : 3000); continue; }
+      if (!r.res.ok) throw new CloudError(r.j.error || 'Could not get the chosen vault.', 'error');
+      if (r.j.cancelled) throw new CloudError('cancelled', 'cancelled');
+      const rec = await accountFor('gdrive', acct);
+      const out = [];
+      for (const f of r.j.files || []) out.push(await PROV.gdrive.stat(rec, { id: f.id }));
+      return out;
+    }
+    throw new CloudError('Choosing a vault timed out. Please try again.', 'timeout');
+  } finally {
+    waiting.delete(state);
+  }
 }
 
 export async function startSignIn(provider) {
