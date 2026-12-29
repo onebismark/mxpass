@@ -762,7 +762,7 @@ function markDirty(f = S.file) {
   scheduleSnapshot();
   if (canAutoSave(f)) {
     clearTimeout(autoSaveTimers.get(f));
-    autoSaveTimers.set(f, setTimeout(() => { if (f.db && f.dirty) save(false, true, f); }, storage.isCloud(f.handle) ? 2500 : 400));
+    autoSaveTimers.set(f, setTimeout(() => { if (f.db && f.dirty) save(false, true, f); }, storage.isCloud(f.handle) ? 300 : 400));
   }
 }
 
@@ -787,7 +787,8 @@ async function save(as = false, quiet = false, f = S.file) {
   if (!f) return false;
   if (as) return saveNow(true, quiet, f);
   if (f.saving) {
-    f.saveQueued = f.saveQueued || f.saving.then(() => { f.saveQueued = null; return f.dirty || f.pendingUpload ? save(false, quiet, f) : true; });
+    // Only new edits go straight after; retrying an upload that just failed is left to the sync loop's back-off.
+    f.saveQueued = f.saveQueued || f.saving.then(() => { f.saveQueued = null; return f.dirty ? save(false, quiet, f) : true; });
     return f.saveQueued;
   }
   f.saving = saveNow(false, quiet, f).finally(() => { f.saving = null; });
@@ -918,21 +919,55 @@ async function syncNow(f = S.file, { manual = false } = {}) {
   if (manual && window.LoadBar) window.LoadBar.track(f.syncing);
   return f.syncing;
 }
-// Near real-time sync: while a cloud vault is open and MXPass is on screen, look for changes from other
-// devices every 15 seconds (one tiny metadata request), and straight away when MXPass comes back into view
-// or back online. Local changes are uploaded a couple of seconds after each edit (auto-save).
-const SYNC_EVERY = 15000;
-let lastAutoSync = 0;
+// Real-time sync.
+//  Your changes: uploaded 0.3 s after an edit (quick bursts of edits go up together; see markDirty).
+//  Other devices' changes: while a cloud vault is open and MXPass is on screen, MXPass asks the cloud
+//  every 2 seconds whether the file's version changed (one tiny request; the file itself is only
+//  downloaded when it did). Dropbox also tells MXPass the moment its folder changes (watchDropbox).
+//  Right away too when MXPass comes back into view or back online. Nothing runs while it's hidden.
+const SYNC_EVERY = 2000;
+const lastCheck = new WeakMap();
 function autoSync(force = false) {
   if (document.visibilityState !== 'visible' || navigator.onLine === false) return;
-  if (!force && Date.now() - lastAutoSync < SYNC_EVERY - 500) return;
-  lastAutoSync = Date.now();
-  for (const f of unlockedFiles()) if (storage.isCloud(f.handle)) syncNow(f);
+  const now = Date.now();
+  for (const f of unlockedFiles()) {
+    if (!storage.isCloud(f.handle)) continue;
+    if (!force && now - (lastCheck.get(f) || 0) < SYNC_EVERY - 200) continue;
+    // An upload that couldn't reach the cloud: retry after 5, 10, 20, then every 30 seconds (straight
+    // away when the connection comes back), instead of every 2 seconds.
+    if (f.pendingUpload) {
+      if (!f.retryAt) { f.retryN = 0; f.retryAt = now + 5000; }
+      if (!force && now < f.retryAt) continue;
+      f.retryN = (f.retryN || 0) + 1;
+      f.retryAt = now + Math.min(30000, 5000 * 2 ** f.retryN);
+    } else f.retryAt = 0;
+    lastCheck.set(f, now);
+    syncNow(f);
+    if (f.handle.cloud === 'dropbox') watchDropbox(f);
+  }
 }
 document.addEventListener('visibilitychange', () => autoSync(true));
 window.addEventListener('online', () => autoSync(true));
-window.addEventListener('focus', () => autoSync());
-setInterval(autoSync, SYNC_EVERY);
+window.addEventListener('focus', () => autoSync(true));
+setInterval(autoSync, 1000);
+
+// Dropbox "long poll": one request that stays open until something in the vault's folder changes (or up to
+// a minute), so a change from another device is pulled within a moment of it being saved.
+const dropboxWatch = new WeakSet();
+async function watchDropbox(f) {
+  if (dropboxWatch.has(f)) return;
+  dropboxWatch.add(f);
+  try {
+    while (f.db && storage.isCloud(f.handle) && f.handle.cloud === 'dropbox' && unlockedFiles().includes(f) && document.visibilityState === 'visible' && cloud.enabled()) {
+      let r;
+      try { r = await cloud.watch(f.handle, 60); } catch { await new Promise((ok) => setTimeout(ok, 5000)); continue; }
+      if (r?.changes) syncNow(f);
+      if (r?.backoff) await new Promise((ok) => setTimeout(ok, r.backoff * 1000));
+    }
+  } finally {
+    dropboxWatch.delete(f);
+  }
+}
 
 /** A 4-character PIN box: letters or numbers, case-sensitive, with show/hide and a Caps Lock warning. */
 function pinField(label, { ref, onType, onEnter } = {}) {
