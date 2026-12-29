@@ -1,7 +1,7 @@
 // What the vault app can ask the cloud code to do. Web version: called through the connector page
 // (bridge.js). Windows and Android apps: called directly (platform/cloud.js). Only encrypted .kdbx bytes,
 // and for the optional breach check 5-character hash prefixes, ever leave the device.
-import { accounts, accountFor, addMega, addWebdav, availableProviders, cancelSignIn, CloudError, PROV, sessionPasswords, startSignIn, waitSignIn } from './providers.js';
+import { accounts, accountFor, addMega, addWebdav, availableProviders, cancelSignIn, CloudError, PROV, sessionPasswords, startPick, startSignIn, waitPick, waitSignIn } from './providers.js';
 import { http } from './net.js';
 
 async function rec(provider, acct) {
@@ -48,6 +48,8 @@ export const api = {
   async signInStart(provider) { return startSignIn(provider); },
   async signInWait(provider, state, verifier) { return waitSignIn(provider, state, verifier); },
   async signInCancel(state) { cancelSignIn(state); return true; },
+  async pickStart(acct) { return startPick(acct); },
+  async pickWait(acct, state) { return waitPick(acct, state); },
   async webdavPassword(acct, pass) { sessionPasswords.set(acct, pass); return true; },
   // Breach check (k-anonymity): only the first 5 hex characters of a password's SHA-1 are sent; the
   // service returns every known hash suffix in that range (padded), and matching happens in MXPass.

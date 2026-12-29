@@ -73,7 +73,7 @@ async function call(method, ...args) {
   const id = `c${++seq}`;
   const transfer = args.filter((a) => a instanceof ArrayBuffer);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('The cloud request timed out.')); }, method === 'signInWait' ? 11 * 60000 : method === 'watch' ? 150000 : 120000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('The cloud request timed out.')); }, method === 'signInWait' || method === 'pickWait' ? 11 * 60000 : method === 'watch' ? 150000 : 120000);
     pending.set(id, { resolve, reject, timer });
     frame.contentWindow.postMessage({ id, method, args }, location.origin, transfer);
   });
@@ -141,6 +141,33 @@ export function connect(provider) {
     return call('signInWait', provider, s.state, s.verifier);
   })();
   connect.cancel = () => {
+    stopped = true;
+    if (state) call('signInCancel', state).catch(() => {});
+    try { win?.close(); } catch { /* ignore */ }
+  };
+  return run.finally(() => { try { win?.close(); } catch { /* ignore */ } });
+}
+
+/**
+ * Google Drive: open Google's file picker so the person can hand MXPass a vault already in their Drive.
+ * Same window handling as connect(). Resolves with the picked files' metadata. pick.cancel() stops waiting.
+ */
+export function pick(acct = 'default') {
+  const web = useBridge();
+  const win = web ? window.open('', 'mxpass-cloud-picker', 'popup,width=760,height=760') : null;
+  if (web && !win) return Promise.reject(new Error('The Google Drive window was blocked. Allow pop-ups for this site and try again.'));
+  if (win) { try { win.document.title = 'MXPass · Google Drive'; win.document.body.textContent = 'Opening Google Drive…'; } catch { /* ignore */ } }
+  let state = null;
+  let stopped = false;
+  const run = (async () => {
+    const s = await call('pickStart', acct);
+    state = s.state;
+    if (stopped) throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
+    if (win) win.location.href = s.url;
+    else openExternal(s.url);
+    return call('pickWait', acct, s.state);
+  })();
+  pick.cancel = () => {
     stopped = true;
     if (state) call('signInCancel', state).catch(() => {});
     try { win?.close(); } catch { /* ignore */ }
