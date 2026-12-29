@@ -154,6 +154,7 @@ const bearer = async (rec) => ({ Authorization: `Bearer ${await token(rec)}` });
 // Each returns files as { id, name, path, modified (ms), size } and handles reads/writes by id.
 const DBX = 'https://api.dropboxapi.com/2';
 const DBXC = 'https://content.dropboxapi.com/2';
+const DBXN = 'https://notify.dropboxapi.com/2';
 const dropbox = {
   async whoami(rec) {
     const r = await request(`${DBX}/users/get_current_account`, { method: 'POST', headers: await bearer(rec) }, 'Dropbox');
@@ -185,6 +186,15 @@ const dropbox = {
   // With a known revision, Dropbox only accepts the upload if nobody changed the file meanwhile.
   write(rec, f, data, rev) { return this.upload(rec, f.id, data, rev ? { '.tag': 'update', update: rev } : 'overwrite'); },
   create(rec, name, data) { return this.upload(rec, `/${name}`, data, 'add'); },
+  // Instant change notices: a cursor for the vault's folder, then one "long poll" request to Dropbox's
+  // notify server that answers as soon as anything in that folder changes (or after `seconds`).
+  async watch(rec, f, seconds) {
+    const st = await this.stat(rec, f);
+    const folder = st.path.slice(0, st.path.lastIndexOf('/'));
+    const c = await (await request(`${DBX}/files/list_folder/get_latest_cursor`, { method: 'POST', headers: { ...(await bearer(rec)), 'Content-Type': 'application/json' }, body: JSON.stringify({ path: folder, recursive: false }) }, 'Dropbox')).json();
+    const r = await (await request(`${DBXN}/files/list_folder/longpoll`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cursor: c.cursor, timeout: seconds }) }, 'Dropbox')).json();
+    return { changes: !!r.changes, backoff: +r.backoff || 0 };
+  },
 };
 
 // Google Drive uses the drive.file permission: MXPass sees only files it created or opened, nothing else.

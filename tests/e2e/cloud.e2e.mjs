@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
-import { serve, launch, errorWatch, step as okStep, OUT, hasKeepassxc } from './lib.mjs';
+import { serve, launch, errorWatch, step as okStep, OUT, hasKeepassxc, poll } from './lib.mjs';
 import { addEntry, titles } from './kdbx-node.mjs';
 
 const srv = await serve();
@@ -52,7 +52,8 @@ const external = [];
 
 const browser = await launch();
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 880 } });
-await ctx.route(/^https:\/\/(www\.dropbox\.com|api\.dropboxapi\.com|content\.dropboxapi\.com)\//, async (route) => {
+let longpolls = 0;
+await ctx.route(/^https:\/\/(www\.dropbox\.com|api\.dropboxapi\.com|content\.dropboxapi\.com|notify\.dropboxapi\.com)\//, async (route) => {
   const req = route.request();
   const url = new URL(req.url());
   const fromCloudPage = new URL(req.frame()?.url() || 'about:blank').pathname === CLOUDP;
@@ -69,6 +70,16 @@ await ctx.route(/^https:\/\/(www\.dropbox\.com|api\.dropboxapi\.com|content\.dro
     return route.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: `<!doctype html><title>Dropbox</title><script>location.replace(${JSON.stringify(back)})</script>` });
   }
   const json = (o) => route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(o) });
+  const newest = () => Math.max(0, ...[...dbx.values()].map((f) => f.rev));
+  // Dropbox's notify server: answers (no sign-in header) as soon as anything changes after the cursor.
+  if (url.host === 'notify.dropboxapi.com' && url.pathname === '/2/files/list_folder/longpoll') {
+    longpolls++;
+    const { cursor, timeout } = JSON.parse(req.postData());
+    const until = Date.now() + Math.min(timeout, 60) * 1000;
+    while (Date.now() < until && newest() <= +cursor && !dbxDown) await new Promise((ok) => setTimeout(ok, 50));
+    if (dbxDown) return route.abort('internetdisconnected').catch(() => {});
+    return json({ changes: newest() > +cursor }).catch(() => {});
+  }
   const auth = req.headers().authorization;
   if (url.pathname === '/oauth2/token') {
     const b = new URLSearchParams(req.postData());
@@ -80,6 +91,7 @@ await ctx.route(/^https:\/\/(www\.dropbox\.com|api\.dropboxapi\.com|content\.dro
   if (url.pathname === '/2/users/get_current_account') return json({ email: 'alice@example.com' });
   if (url.pathname === '/2/files/list_folder') return json({ entries: [...dbx.keys()].map(meta), has_more: false });
   if (url.pathname === '/2/files/get_metadata') return json(meta(JSON.parse(req.postData()).path));
+  if (url.pathname === '/2/files/list_folder/get_latest_cursor') return json({ cursor: String(newest()) });
   if (url.pathname === '/2/files/download') {
     const f = dbx.get(arg.path);
     return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/octet-stream' }, body: f.data });
@@ -266,8 +278,19 @@ step('sync status shows "Synced just now"; Sync now pulled an entry added on ano
 // 6d. Real-time: a change made on another device shows up on its own, without pressing anything
 Object.assign(remote, { data: await addEntry(remote.data, P, 'From laptop'), modified: Date.now(), rev: ++revSeq });
 const t0 = Date.now();
-await page.waitForSelector('.entry >> text=From laptop', { timeout: 25000 });
-step(`real-time: another device's change appeared by itself after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+await page.waitForSelector('.entry >> text=From laptop', { timeout: 8000 });
+const pulled = (Date.now() - t0) / 1000;
+if (!longpolls) throw new Error('Dropbox instant change notices not used');
+step(`real-time: another device's change appeared by itself after ${pulled.toFixed(1)} s (Dropbox instant notice)`);
+
+// 6e. Real-time the other way: an edit here is in the cloud about a second later, without pressing Save
+const revBefore = remote.rev;
+await page.locator('.new-entry').click();
+await page.locator('.editor input').nth(0).fill('Instant upload');
+const t1 = Date.now();
+await page.locator('.editor').getByRole('button', { name: /^Save/ }).first().click();
+if (!(await poll(() => remote.rev > revBefore, { timeout: 8000, every: 50 }))) throw new Error('edit not uploaded');
+step(`real-time: an edit here reached the cloud ${((Date.now() - t1) / 1000).toFixed(1)} s later`);
 
 // 7. Offline: save stays on the device, uploads when back online
 dbxDown = true;
@@ -276,6 +299,8 @@ await page.locator('.editor input').nth(0).fill('Offline entry');
 await page.getByRole('button', { name: 'Save entry' }).click();
 await page.waitForSelector('.toast >> text=Saved on this device', { timeout: 15000 });
 await page.waitForTimeout(300);
+// It keeps trying for a moment (retries), then settles on offline.
+await poll(async () => /Offline|Waiting|problem/.test(await page.locator('.sync-pill').textContent()), { timeout: 10000 });
 if (!/Offline|Waiting|problem/.test(await page.locator('.sync-pill').textContent())) throw new Error(`pill while offline: ${await page.locator('.sync-pill').textContent()}`);
 step('cloud unreachable: changes kept on this device');
 dbxDown = false;

@@ -73,7 +73,7 @@ async function call(method, ...args) {
   const id = `c${++seq}`;
   const transfer = args.filter((a) => a instanceof ArrayBuffer);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('The cloud request timed out.')); }, method === 'signInWait' ? 11 * 60000 : 120000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('The cloud request timed out.')); }, method === 'signInWait' ? 11 * 60000 : method === 'watch' ? 150000 : 120000);
     pending.set(id, { resolve, reject, timer });
     frame.contentWindow.postMessage({ id, method, args }, location.origin, transfer);
   });
@@ -104,6 +104,8 @@ export async function stat(h) {
   const m = await call('stat', h.cloud, h.acct, h.id);
   return { rev: m.rev || null, modified: m.modified ?? null };
 }
+/** Dropbox only: wait (up to `seconds`) until something in the file's folder changes. → { changes, backoff } */
+export const watch = (h, seconds = 60) => call('watch', h.cloud, h.acct, h.id, seconds);
 /** Upload. With a known revision this fails with code 'conflict' if the file changed elsewhere. */
 export async function write(h, data, { force = false } = {}) {
   const m = await call('write', h.cloud, h.acct, h.id, copy(data), force ? null : h.rev || null);

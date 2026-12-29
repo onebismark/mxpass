@@ -27,6 +27,10 @@ export const api = {
     const data = await PROV[provider].read(r, { id });
     return { data, meta };
   },
+  async watch(provider, acct, id, seconds) {
+    if (!PROV[provider].watch) throw new CloudError('Not supported', 'unsupported');
+    return PROV[provider].watch(await rec(provider, acct), { id }, Math.min(Math.max(+seconds || 60, 30), 120));
+  },
   async write(provider, acct, id, data, rev) { return PROV[provider].write(await rec(provider, acct), { id }, data, rev || null); },
   async create(provider, acct, name, data) { return PROV[provider].create(await rec(provider, acct), name, data); },
   async disconnect(provider, acct) { await accounts.remove(provider, acct); sessionPasswords.delete(acct); return true; },
