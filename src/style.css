@@ -747,3 +747,10 @@ body { overscroll-behavior-y: none; }
 .privacy-promise > svg { flex: none; margin-top: 2px; color: var(--ok, #34d399); }
 .privacy-promise strong { display: block; margin-bottom: 4px; }
 .privacy-promise p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }
+
+/* "Already in the cloud": Merge / Replace / Keep both */
+.clash-choice { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 12px 14px; border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 12px; }
+.clash-choice p { margin: 4px 0 0; }
+.clash-choice > :last-child { flex: none; }
+.clash-choice .clash-tick { margin-top: 8px; }
+@media (max-width: 520px) { .clash-choice { flex-direction: column; align-items: stretch; } }

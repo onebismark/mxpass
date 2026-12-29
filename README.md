@@ -51,6 +51,7 @@ MXPass covers the KeePassDX feature set and KeeWeb's way of working with files, 
 - **Saving to the cloud just works.** Auto-save is on by default; Save (Ctrl+S) uploads straight away. Every upload only replaces the version MXPass last saw. If the file was changed on another device meanwhile, MXPass downloads it, merges it with your changes automatically (KeePass merge: newest version of each entry wins, history kept, nothing lost) and uploads the result, with no dialog. Short network errors and "server busy" replies are retried automatically, and if a sign-in has expired, clicking Save reopens it
 - Cloud vaults keep an offline copy and work offline: changes are kept on the device and upload when you're back online. Pending auto-saves are written when you switch apps or close the tab
 - "Your vaults" lists cloud files; "Save to cloud…" moves any open vault into a connected account
+- **No accidental duplicates (new in 1.10):** if a vault with the same name is already there, MXPass asks: **Merge into it** (one file, nothing lost; only when your master password opens that file too, so it keeps opening everywhere), **Replace it** (overwrite, after ticking "I understand"), or **Keep both** (saves "Name (2).kdbx")
 - Web app only. The Windows apps keep files on the computer
 
 **Databases**
