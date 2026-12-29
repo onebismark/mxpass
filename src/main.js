@@ -531,13 +531,15 @@ function createFlow({ name: initialName = 'My Vault', importFile = null } = {}) 
       }
       closeModal();
       toast('Encrypting vault…');
-      const blob = await saveDatabase(db);
+      let blob = await saveDatabase(db);
       const fname = `${name.replace(/[^\w\- ]/g, '') || 'vault'}.kdbx`;
       let handle, mtime = null;
       if (target.startsWith('cloud:')) {
         const [, provider, ...acctParts] = target.split(':');
-        toast(`Uploading to ${cloud.providerName(provider)}…`);
-        ({ handle, mtime } = await cloud.create(provider, acctParts.join(':'), fname, blob));
+        const placed = await placeInCloud(db, provider, acctParts.join(':'), fname, blob);
+        if (!placed) { err.textContent = ''; return; }
+        ({ handle, mtime } = placed);
+        if (placed.blob) blob = placed.blob;
       } else {
         handle = await storage.saveAs(fname, blob, 'kdbx', { target });
         mtime = handle ? await storage.currentMtime(handle) : null;
@@ -1090,6 +1092,63 @@ function cloudReconnectToast(f, message) {
   overlayRoot().appendChild(bar);
   setTimeout(() => bar.remove(), 20000);
 }
+/**
+ * Put a vault into a cloud account under `name`. If a vault with that name is already there, ask:
+ *  - Merge into it: only when this vault's master password opens that file too (so it stays openable
+ *    everywhere). Both are combined; the same vault merges entry by entry (newest wins, history kept),
+ *    a different vault with the same password is added as a group. Nothing is lost.
+ *  - Replace it: overwrite that file (after a confirmation tick).
+ *  - Keep both: save as "Name (2).kdbx".
+ * Resolves with { handle, mtime, blob? } (blob = the merged vault, when it changed), or null if cancelled.
+ */
+async function placeInCloud(db, provider, acct, name, blob) {
+  const pname = cloud.providerName(provider);
+  const lc = name.toLowerCase();
+  // Same place as a new upload goes: the top of Dropbox / OneDrive / MEGA, the WebDAV folder, MXPass's Drive files.
+  const here = (x, n) => (x.name || '').toLowerCase() === n && (['gdrive', 'webdav'].includes(provider) || (x.path || '').toLowerCase() === `/${n}`);
+  let files = [];
+  let existing = null;
+  try {
+    files = await cloud.list(provider, acct);
+    existing = files.find((x) => here(x, lc)) || null;
+  } catch { /* couldn't check: the upload itself never overwrites anything */ }
+  if (!existing) {
+    toast(`Uploading to ${pname}…`);
+    return cloud.create(provider, acct, name, blob);
+  }
+  const { nameClashModal, explainBox: alertBox } = await import('./ui/cloudui.js');
+  const h0 = { cloud: provider, acct, id: existing.id, path: existing.path || existing.name, name: existing.name, rev: existing.rev || null };
+  for (;;) {
+    // Keep both: the first free "Name (2).kdbx", "Name (3).kdbx"… (the same on every service)
+    let copyName = name;
+    for (let i = 2; i < 100 && files.some((x) => here(x, copyName.toLowerCase())); i++) copyName = name.replace(/(\.kdbx)?$/i, ` (${i})$1`);
+    const choice = await nameClashModal(pname, existing, copyName);
+    if (!choice) return null;
+    if (choice === 'both') { toast(`Uploading to ${pname}…`); return cloud.create(provider, acct, copyName, blob); }
+    if (choice === 'replace') { toast(`Replacing ${existing.name} in ${pname}…`); return cloud.write(h0, blob, { force: true }); }
+    // merge: try a few times in case another device saves that file at the same moment
+    toast(`Merging with ${existing.name}…`);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const remote = await cloud.read(h0);
+      const other = await openDatabase(remote.data, db.credentials).catch(() => null);
+      if (!other) {
+        await alertBox('Can\'t merge these two',
+          `${existing.name} in ${pname} has a different master password (or key file), so it's a different vault. Merging would change the password it opens with. Choose Replace or Keep both instead.`);
+        break; // back to the choices
+      }
+      const r = E.mergeDatabases(db, other, existing.name.replace(/\.kdbx$/i, ''));
+      const merged = await saveDatabase(db);
+      try {
+        const w = await cloud.write(remote.handle, merged);
+        toast(r.mode === 'merge' ? `Merged with ${existing.name}: one vault, nothing lost` : `Added ${r.count} entries from ${existing.name} into a group of their own`, 'ok');
+        return { ...w, blob: merged };
+      } catch (e) {
+        if (e.code !== 'conflict') throw e; // changed meanwhile: read it again and merge once more
+      }
+    }
+  }
+}
+
 /** Save a copy of a vault into a connected cloud account and keep working on that copy. */
 async function saveToCloud(f = S.file) {
   if (!f?.db) return;
@@ -1097,9 +1156,11 @@ async function saveToCloud(f = S.file) {
   const a = await chooseCloudAccount();
   if (!a) return;
   try {
-    const blob = await saveDatabase(f.db);
-    toast(`Uploading to ${cloud.providerName(a.provider)}…`);
-    const { handle, mtime } = await cloud.create(a.provider, a.acct, f.name.endsWith('.kdbx') ? f.name : `${f.name}.kdbx`, blob);
+    let blob = await saveDatabase(f.db);
+    const placed = await placeInCloud(f.db, a.provider, a.acct, f.name.endsWith('.kdbx') ? f.name : `${f.name}.kdbx`, blob);
+    if (!placed) return;
+    const { handle, mtime } = placed;
+    if (placed.blob) blob = placed.blob;
     Object.assign(f, { handle, name: handle.name, key: storage.handleKey(handle, handle.name), mtime, dirty: false, readOnly: false, demo: false, convertedFrom: null });
     if (S.settings.rememberRecent) cloud.recentAdd(handle);
     if (S.settings.cacheOpened && device.supported) device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: blob, origin: 'cache', remoteMtime: mtime }).catch(() => {});

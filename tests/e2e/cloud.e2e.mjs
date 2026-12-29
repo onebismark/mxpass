@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { serve, launch, errorWatch, step as okStep, OUT, hasKeepassxc, poll } from './lib.mjs';
-import { addEntry, titles } from './kdbx-node.mjs';
+import { addEntry, titles, makeVault } from './kdbx-node.mjs';
 
 const srv = await serve();
 const ORIGIN = srv.origin;
@@ -366,6 +366,49 @@ await page.waitForSelector('.modal .cloud-file >> text=Demo.kdbx');
 await shot('03-open-from-cloud');
 await page.keyboard.press('Escape');
 step('WebDAV server added; demo saved there and listed');
+
+// 10b. A vault with the same name is already in the cloud: Merge / Replace / Keep both
+const demoCopies = () => [...dbx.values()].filter((f) => f.path.toLowerCase() === '/demo.kdbx');
+const saveDemoToDropbox = async () => {
+  await page.getByTitle('Menu', { exact: true }).click();
+  await page.getByRole('button', { name: 'Save to cloud…' }).click();
+  await page.getByRole('button', { name: /Dropbox · alice/ }).click();
+  await page.waitForSelector('.modal >> text=is already in Dropbox');
+};
+const clash = () => page.locator('.modal').last();
+// a different vault (other password) with the same name: Merge is refused, Replace works after the tick
+dbx.set('id:demo', { name: 'Demo.kdbx', path: '/Demo.kdbx', data: await makeVault('other-pass', [['Other vault entry', 'x']]), modified: Date.now(), rev: ++revSeq });
+await saveDemoToDropbox();
+await shot('04-name-clash');
+await clash().getByRole('button', { name: 'Merge', exact: true }).click();
+await page.waitForSelector('.modal >> text=Can\'t merge these two');
+await page.locator('.modal').last().getByRole('button', { name: 'OK' }).click();
+await page.waitForSelector('.modal >> text=is already in Dropbox');
+if (!(await clash().getByRole('button', { name: 'Replace it' }).isDisabled())) throw new Error('Replace must need the tick first');
+await clash().locator('label').filter({ hasText: 'I understand it will be overwritten' }).locator('input').check();
+await clash().getByRole('button', { name: 'Replace it' }).click();
+await page.waitForSelector('.toast >> text=Saved to Dropbox');
+if (demoCopies().length !== 1) throw new Error(`replace made a copy: ${demoCopies().length}`);
+const replacedTitles = await titles(dbx.get('id:demo').data, 'demo');
+if (replacedTitles.includes('Other vault entry')) throw new Error('replace kept the old content');
+step('same name, different master password: Merge explained and refused; Replace (after a tick) overwrote it, still one file');
+// the same password: Merge combines both into that one file
+dbx.get('id:demo').data = await addEntry(dbx.get('id:demo').data, 'demo', 'Added on phone', 'p');
+dbx.get('id:demo').rev = ++revSeq;
+await saveDemoToDropbox();
+await clash().getByRole('button', { name: 'Merge', exact: true }).click();
+await page.waitForSelector('.toast >> text=/Merged with Demo.kdbx|Added .* entries from Demo.kdbx/');
+const mergedTitles = await titles(dbx.get('id:demo').data, 'demo');
+if (!mergedTitles.includes('Added on phone') || mergedTitles.length < replacedTitles.length) throw new Error(`merge lost entries: ${mergedTitles}`);
+if (demoCopies().length !== 1) throw new Error('merge made a duplicate');
+await page.waitForSelector('.entry >> text=Added on phone');
+step(`Merge combined both into the one Dropbox file (${mergedTitles.length} entries, no duplicate)`);
+// Keep both: a second file
+await saveDemoToDropbox();
+await clash().getByRole('button', { name: 'Keep both' }).click();
+if (!(await poll(() => [...dbx.values()].some((f) => f.path === '/Demo (2).kdbx')))) throw new Error(`Keep both didn't upload "Demo (2).kdbx": ${[...dbx.values()].map((f) => f.path)}`);
+if (demoCopies().length !== 1) throw new Error('keep both must not touch the original');
+step('Keep both saved "Demo (2).kdbx" next to it; the original is untouched');
 
 // 11. Every outside request came from the connector page, never from the vault app
 const fromApp = external.filter((r) => !r.fromCloudPage && !r.nav);

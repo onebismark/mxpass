@@ -333,6 +333,38 @@ function askPassword(a) {
   });
 }
 
+/**
+ * A vault with this name is already in that cloud account. Resolves with 'merge', 'replace', 'both' or null.
+ * Merge is the main choice (no duplicate, nothing lost); Replace needs a tick first, since it overwrites.
+ */
+export function nameClashModal(service, existing, copyName = existing.name.replace(/(\.kdbx)?$/i, ' (2)$1')) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; closeModal(); resolve(v); };
+    const replaceBtn = h('button', { class: 'btn danger', disabled: true, onclick: () => finish('replace') }, 'Replace it');
+    const choice = (title, text, btn, extra = null) => h('div', { class: 'clash-choice' }, h('div', null, h('strong', null, title), h('p', { class: 'muted small' }, text), extra), btn);
+    modal(`“${existing.name}” is already in ${service}`, h('div', { class: 'stack' },
+      h('p', { class: 'muted' }, 'What should MXPass do with the file that\'s there?'),
+      choice('Merge into it', 'Combine both into one file. Works when it\'s the same vault (your master password opens it). Every entry is kept, and older versions stay in each entry\'s history.',
+        h('button', { class: 'btn primary', onclick: () => finish('merge') }, 'Merge')),
+      choice('Replace it', 'Overwrite the file there with this vault. Anything only in that file is lost (your cloud service may still keep its old versions).', replaceBtn,
+        h('label', { class: 'check small clash-tick' }, h('input', { type: 'checkbox', onchange: (e) => { replaceBtn.disabled = !e.target.checked; } }), 'I understand it will be overwritten')),
+      choice('Keep both', `Save this one as “${copyName}” next to it.`, h('button', { class: 'btn', onclick: () => finish('both') }, 'Keep both')),
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: () => finish(null) }, 'Cancel'))),
+    { onClose: () => { if (!done) { done = true; resolve(null); } } });
+  });
+}
+
+/** A message with one OK button. */
+export function explainBox(title, message) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (done) return; done = true; closeModal(); resolve(); };
+    modal(title, h('div', { class: 'stack' }, h('p', null, message), h('div', { class: 'row end' }, h('button', { class: 'btn primary', onclick: finish }, 'OK'))),
+      { onClose: () => { if (!done) { done = true; resolve(); } } });
+  });
+}
+
 /** Pick a connected account to save a new file into (connecting one first if needed). Resolves with { provider, acct, label } or null. */
 export async function chooseCloudAccount() {
   if (!(await ensureCloudOn())) return null;
