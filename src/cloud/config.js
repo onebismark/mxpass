@@ -17,9 +17,10 @@ export const PROVIDERS = {
   gdrive: { name: 'Google Drive', oauth: true, blurb: 'Sees only the vault files MXPass creates or opens' },
   onedrive: { name: 'OneDrive', oauth: true, blurb: 'Personal, work or school Microsoft account' },
   dropbox: { name: 'Dropbox', oauth: true, blurb: 'Open vaults anywhere in your Dropbox' },
+  mega: { name: 'MEGA', oauth: false, blurb: 'End-to-end encrypted. Your password stays on this device' },
   webdav: { name: 'Nextcloud / WebDAV', oauth: false, blurb: 'Nextcloud, ownCloud, Synology or any WebDAV server' },
 };
-export const ORDER = ['gdrive', 'onedrive', 'dropbox', 'webdav'];
+export const ORDER = ['gdrive', 'onedrive', 'dropbox', 'mega', 'webdav'];
 
 const isApp = () => typeof window !== 'undefined' && (!!window.mxpassNative || !!window.__TAURI__ || !!window.__TAURI_INTERNALS__);
 

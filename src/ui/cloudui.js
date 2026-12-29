@@ -3,7 +3,7 @@ import { h, clear, icon } from './dom.js';
 import { t } from '../i18n/i18n.js';
 import { S, storeSettings, toast, modal, closeModal, confirmBox, passwordInput, put, fmtDate, humanSize } from './common.js';
 import * as cloud from '../platform/cloud.js';
-import { useBridge } from '../cloud/config.js';
+import { useBridge, PROVIDERS } from '../cloud/config.js';
 
 const ORDER = cloud.ORDER;
 const blurb = (p) => cloud.PROVIDERS[p]?.blurb || '';
@@ -106,7 +106,7 @@ export function cloudSettingsSection() {
 
 async function renderAccounts(list) {
   let accts = [];
-  let avail = ['webdav'];
+  let avail = ['mega', 'webdav'];
   let err = '';
   let availErr = '';
   try { accts = await cloud.status(); } catch (e) { err = e.message; }
@@ -116,7 +116,7 @@ async function renderAccounts(list) {
   for (const p of ORDER) {
     const mine = accts.filter((a) => a.provider === p);
     const ready = avail.includes(p);
-    if (!ready && !mine.length && p !== 'webdav') continue;
+    if (!ready && !mine.length && !LOCAL_SIGNIN.has(p)) continue;
     put(list, h('div', { class: `cloud-tile${mine.length ? ' on' : ''}` },
       h('div', { class: 'cloud-tile-main' },
         h('span', { class: `cloud-logo ${p}`, 'aria-hidden': 'true' }, cloud.providerName(p).slice(0, 1)),
@@ -125,8 +125,8 @@ async function renderAccounts(list) {
           h('div', { class: 'muted small' }, mine.length ? mine.map((a) => a.label).join(', ') : blurb(p)))),
       h('div', { class: 'row gap wrap' },
         mine.length ? h('span', { class: 'pill ok tiny' }, icon('check', 12), 'Connected') : null,
-        p === 'webdav'
-          ? h('button', { class: 'btn small', onclick: () => webdavModal(() => renderAccounts(list)) }, icon('plus', 14), mine.length ? 'Add another' : 'Connect')
+        LOCAL_SIGNIN.has(p)
+          ? h('button', { class: `btn small${mine.length ? '' : ' primary'}`, onclick: () => formFor(p)(() => renderAccounts(list)) }, mine.length ? icon('plus', 14) : null, mine.length ? 'Add another' : 'Connect')
           : mine.length ? null : h('button', { class: 'btn small primary', onclick: () => connectFlow(p).then(() => renderAccounts(list), () => {}) }, 'Connect'),
         mine.map((a) => h('button', { class: 'btn small ghost', title: `Disconnect ${a.label}`, onclick: async () => {
           if (!(await confirmBox(`Disconnect ${a.label}?`, 'MXPass forgets this sign-in on this device. Your files in the cloud are not touched, and offline copies stay on this device.', 'Disconnect', true))) return;
@@ -136,7 +136,7 @@ async function renderAccounts(list) {
         } }, mine.length > 1 ? `Disconnect ${a.label}` : 'Disconnect')))));
   }
   if (availErr) put(list, h('p', { class: 'muted small' }, `Couldn't load the list of cloud services: ${availErr}`, ' ', h('button', { class: 'btn small', onclick: () => renderAccounts(list) }, 'Try again')));
-  else if (avail.length === 1) put(list, h('p', { class: 'muted small' }, 'Google Drive, OneDrive and Dropbox will appear here as soon as they\'re switched on.'));
+  else if (!avail.some((p) => PROVIDERS[p]?.oauth)) put(list, h('p', { class: 'muted small' }, 'Google Drive, OneDrive and Dropbox will appear here as soon as they\'re switched on.'));
 }
 
 /** Sign in on the provider's own page, with a small waiting dialog. Call from a click. */
@@ -155,6 +155,57 @@ export function connectFlow(provider) {
   { onClose: () => cloud.connect.cancel?.() });
   return p.then((r) => { close(); toast(`${name} connected: ${r.label}`, 'ok'); return r; },
     (e) => { close(); if (e.code !== 'cancelled') toast(e.message, 'error'); throw e; });
+}
+
+// Services signed in to with a form in MXPass itself (no "Sign in with…" page to send people to).
+const LOCAL_SIGNIN = new Set(['mega', 'webdav']);
+const formFor = (p) => (p === 'mega' ? megaModal : webdavModal);
+
+/**
+ * MEGA has no "Sign in with MEGA" for other apps, so people type their MEGA email and password here.
+ * The password is used only on this device (it never goes to MXPass or any server, and MEGA itself only
+ * gets a login proof made from it), and it isn't kept: just MEGA's session, until Disconnect.
+ */
+export function megaModal(done, email = '') {
+  let pass = '', code = '';
+  const where = useBridge() ? 'in your browser' : 'in this app';
+  const err = h('p', { class: 'error-text' });
+  const codeField = h('label', { class: 'field', hidden: true }, h('span', null, 'Two-factor code'),
+    h('input', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 8, placeholder: '123456', oninput: (e) => (code = e.target.value) }));
+  const emailInput = h('input', { type: 'email', required: true, value: email, autocomplete: 'username', spellcheck: 'false', oninput: (e) => (email = e.target.value) });
+  const btn = h('button', { type: 'submit', class: 'btn primary' }, 'Sign in to MEGA');
+  let finished = false;
+  const finish = (v) => { if (finished) return; finished = true; done?.(v); };
+  modal('Connect MEGA', h('form', { class: 'stack', autocomplete: 'on', onsubmit: async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    btn.disabled = true; btn.textContent = t('Signing in…');
+    try {
+      const r = await cloud.addMega({ email: email.trim(), password: pass, code: code.trim() });
+      pass = ''; code = '';
+      finished = true;
+      closeModal();
+      toast(`MEGA connected: ${r.label}. ${r.files} vault file${r.files === 1 ? '' : 's'} found`, 'ok');
+      done?.(r);
+    } catch (ex) {
+      if (ex.code === 'mfa') { codeField.hidden = false; codeField.querySelector('input').focus(); }
+      err.textContent = t(ex.message);
+      btn.disabled = false; btn.textContent = t('Sign in to MEGA');
+    }
+  } },
+  h('div', { class: 'privacy-promise' },
+    icon('lock', 16),
+    h('div', null,
+      h('strong', null, 'Your MEGA password never leaves this device.'),
+      h('p', { class: 'small' }, `MXPass signs you in to MEGA directly ${where}, the same way mega.nz does: your password is turned into an encryption key right here, and MEGA only receives a scrambled login proof, never the password itself. Nothing is sent to MXPass, Markmix Digital or anyone else.`),
+      h('p', { class: 'small' }, 'Your password isn\'t saved. MXPass keeps only MEGA\'s sign-in session on this device, so you won\'t have to sign in again. Disconnect signs this device out of MEGA.'))),
+  h('label', { class: 'field' }, h('span', null, 'MEGA email'), emailInput),
+  h('label', { class: 'field' }, h('span', null, 'MEGA password'), passwordInput({ onInput: (v) => (pass = v) })),
+  codeField,
+  h('p', { class: 'muted small' }, 'Your vault is encrypted twice there: by your master password, and again by MEGA\'s end-to-end encryption.'),
+  err,
+  h('div', { class: 'row end' }, h('button', { type: 'button', class: 'btn', onclick: () => { closeModal(); finish(null); } }, 'Cancel'), btn)),
+  { onClose: () => finish(null) });
 }
 
 export function webdavModal(done) {
@@ -225,7 +276,7 @@ export function openFromCloudModal() {
       } catch (ex) {
         clear(body);
         put(body, h('p', { class: 'error-text' }, ex.message),
-          ex.code === 'auth' && a.provider !== 'webdav' ? h('button', { class: 'btn small', onclick: () => connectFlow(a.provider).then(() => show(a, all), () => {}) }, 'Reconnect') : null);
+          ex.code === 'auth' && a.provider !== 'webdav' ? h('button', { class: 'btn small', onclick: () => (a.provider === 'mega' ? new Promise((r) => megaModal(r, a.acct)).then((ok) => ok && show(a, all)) : connectFlow(a.provider).then(() => show(a, all), () => {})) }, 'Reconnect') : null);
       }
     };
     (cloud.enabled() ? Promise.resolve(true) : ensureCloudOn()).then((on) => (on ? cloud.status() : (finish(null), null))).then((all) => {
@@ -234,10 +285,10 @@ export function openFromCloudModal() {
         clear(body);
         const row = h('div', { class: 'row gap wrap' }, h('span', { class: 'muted small' }, 'Loading services…'));
         put(body, h('p', { class: 'muted' }, 'No cloud account is connected yet. Pick one to sign in:'), row);
-        cloud.available().catch(() => ['webdav']).then((avail) => {
+        cloud.available().catch(() => ['mega', 'webdav']).then((avail) => {
           clear(row);
           put(row, ORDER.filter((p) => avail.includes(p)).map((p) => h('button', { class: 'btn small', onclick: () => {
-            const go = p === 'webdav' ? new Promise((r) => webdavModal(r)) : connectFlow(p);
+            const go = LOCAL_SIGNIN.has(p) ? new Promise((r) => formFor(p)(r)).then((r) => r || Promise.reject(new Error('cancelled'))) : connectFlow(p);
             go.then(() => cloud.status().then((x) => x.length && show(x[0], x)), () => {});
           } }, icon('cloud', 14), cloud.providerName(p))));
         });
@@ -266,8 +317,8 @@ export async function chooseCloudAccount() {
   try { all = await cloud.status(); } catch (e) { toast(e.message, 'error'); return null; }
   all = all.filter((a) => !a.needsPassword);
   if (!all.length) {
-    let avail = ['webdav'];
-    try { avail = await cloud.available(); } catch { /* WebDAV still works */ }
+    let avail = ['mega', 'webdav'];
+    try { avail = await cloud.available(); } catch { /* MEGA and WebDAV still work */ }
     const p = await new Promise((resolve) => {
       let close;
       close = modal('Save to which cloud?', h('div', { class: 'stack' },
@@ -277,7 +328,7 @@ export async function chooseCloudAccount() {
     });
     if (!p) return null;
     try {
-      if (p === 'webdav') { const r = await new Promise((resolve) => webdavModal(resolve)); if (!r) return null; return { provider: 'webdav', acct: r.acct, label: r.label }; }
+      if (LOCAL_SIGNIN.has(p)) { const r = await new Promise((resolve) => formFor(p)(resolve)); if (!r) return null; return { provider: p, acct: r.acct, label: r.label }; }
       const r = await connectFlow(p);
       return { provider: p, acct: 'default', label: r.label };
     } catch { return null; }

@@ -440,4 +440,118 @@ await t('android autofill index: hosts, app links, recycle bin skipped', async (
   assert.deepEqual(bank.hosts, ['bank.example.com']);
 });
 
+// ---------- MEGA cloud sync (with a stand-in for megajs: no network) ----------
+{
+  const { mega, _setMegaLib, megaError } = await import('../src/cloud/mega.js');
+  const { EventEmitter } = await import('node:events');
+  let seq = 0, clock = 1000;
+  const server = { accounts: { 'me@example.com': { password: 'pw', mfa: '' }, 'twofa@example.com': { password: 'pw', mfa: '123456' } }, sids: new Set(), seen: [] };
+  class Node {
+    constructor(storage, { name, directory = false, parent = null, data = null }) {
+      Object.assign(this, { storage, name, directory, parent, children: [], nodeId: `n${++seq}`, timestamp: ++clock, data, size: data ? data.length : 0 });
+      storage.files[this.nodeId] = this;
+      if (parent) parent.children.push(this);
+    }
+    upload(opt, bytes) {
+      const n = new Node(this.storage, { name: opt.name, parent: this, data: Buffer.from(bytes) });
+      return { complete: Promise.resolve(n) };
+    }
+    async downloadBuffer() { return Buffer.from(this.data); }
+    async delete(permanent) {
+      this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      this.parent = this.storage.trash; this.storage.trash.children.push(this);
+    }
+  }
+  class Storage extends EventEmitter {
+    constructor(o) {
+      super();
+      this.files = {}; this.api = { fetch: o.fetch };
+      this.root = new Node(this, { name: 'Cloud Drive', directory: true });
+      this.trash = new Node(this, { name: 'Rubbish Bin', directory: true });
+      if (o.autologin === false) { this.ready = Promise.resolve(this); return; }
+      server.seen.push({ ...o });
+      const a = server.accounts[o.email];
+      this.ready = (async () => {
+        if (!a || a.password !== o.password) throw new Error('EINCOMPLETE (-9): invalid credentials');
+        if (a.mfa && o.secondFactorCode !== a.mfa) throw new Error('EMFAREQUIRED (-26): Multi-factor authentication required');
+        delete o.password;
+        this.sid = `sid${++seq}`; server.sids.add(this.sid); this.user = o.email;
+        Storage.drive = Storage.drive || this; // one shared "cloud" for the test
+        return this;
+      })();
+    }
+    toJSON() { return { key: 'KEY', sid: this.sid, name: 'Me', user: this.user, options: { email: this.user, fetch: () => {} } }; }
+    static fromJSON(j) {
+      const d = Storage.drive;
+      if (!server.sids.has(j.sid)) { const s = new Storage({ autologin: false }); s.reload = async () => { throw new Error('ESID (-15)'); }; return s; }
+      d.sid = j.sid; d.ready = Promise.resolve(d); return d;
+    }
+    async reload() { return this; }
+    async close() { server.sids.delete(this.sid); }
+  }
+  _setMegaLib({ Storage });
+
+  await t('MEGA: wrong password and 2FA give clear messages', async () => {
+    await assert.rejects(mega.signIn({ email: 'me@example.com', password: 'nope' }), (e) => e.code === 'auth' && /Wrong MEGA email or password/.test(e.message));
+    await assert.rejects(mega.signIn({ email: 'twofa@example.com', password: 'pw' }), (e) => e.code === 'mfa');
+    const ok = await mega.signIn({ email: 'twofa@example.com', password: 'pw', code: '123 456' });
+    assert.equal(ok.provider, 'mega');
+    assert.equal(megaError(new TypeError('Failed to fetch')).code, 'offline');
+    Storage.drive = null;
+  });
+
+  let rec;
+  await t('MEGA: sign-in keeps only the session, never the password', async () => {
+    rec = await mega.signIn({ email: ' Me@Example.com ', password: 'pw' });
+    assert.equal(rec.acct, 'me@example.com');
+    const kept = JSON.stringify(rec);
+    assert.ok(!kept.includes('"pw"') && !/password/i.test(kept), 'password must not be stored');
+    assert.deepEqual(Object.keys(rec.session).sort(), ['key', 'name', 'sid', 'user']);
+    structuredClone(rec); // must be storable in IndexedDB (no functions)
+    assert.equal(typeof server.seen.at(-1).fetch, 'function', 'requests go through MXPass\'s own network code');
+  });
+
+  await t('MEGA: list, read, create and save vaults; old copies go to the Rubbish Bin', async () => {
+    _setMegaLib({ Storage }); // fresh page: the session is restored from what was kept
+    const d = Storage.drive;
+    const folder = new Node(d, { name: 'Vaults', directory: true, parent: d.root });
+    new Node(d, { name: 'notes.txt', parent: folder, data: Buffer.from('x') });
+    const v = new Node(d, { name: 'Main.kdbx', parent: folder, data: Buffer.from('v1') });
+    new Node(d, { name: 'Old.kdbx', parent: d.trash, data: Buffer.from('gone') });
+    const files = await mega.list(rec);
+    assert.deepEqual(files.map((f) => f.path), ['/Vaults/Main.kdbx']);
+    const f = files[0];
+    assert.equal(f.rev, v.nodeId);
+    assert.equal(Buffer.from(await mega.read(rec, f)).toString(), 'v1');
+    const saved = await mega.write(rec, f, new TextEncoder().encode('v2').buffer, f.rev);
+    assert.equal(saved.id, f.id, 'the vault keeps its id across saves');
+    assert.notEqual(saved.rev, f.rev, 'each save is a new revision');
+    assert.equal(Buffer.from(await mega.read(rec, saved)).toString(), 'v2');
+    assert.equal(folder.children.filter((n) => n.name === 'Main.kdbx').length, 1);
+    assert.ok(d.trash.children.includes(v), 'previous version is recoverable from the Rubbish Bin');
+    await assert.rejects(mega.write(rec, f, new Uint8Array([1]).buffer, f.rev), (e) => e.code === 'conflict');
+    const c1 = await mega.create(rec, 'Main.kdbx', new Uint8Array([1]).buffer);
+    const c2 = await mega.create(rec, 'Main.kdbx', new Uint8Array([2]).buffer);
+    assert.deepEqual([c1.name, c2.name], ['Main.kdbx', 'Main (2).kdbx']);
+    await assert.rejects(mega.stat(rec, { id: `${folder.nodeId}:Missing.kdbx` }), (e) => e.code === 'notfound');
+  });
+
+  await t('MEGA: watch answers as soon as the vault changes on another device', async () => {
+    const d = Storage.drive;
+    const [f] = (await mega.list(rec)).filter((x) => x.path === '/Vaults/Main.kdbx');
+    const quiet = await mega.watch(rec, f, 0.05);
+    assert.equal(quiet.changes, false);
+    const w = mega.watch(rec, f, 5);
+    setTimeout(() => { const n = d.files[f.rev]; d.emit('update', n); }, 10);
+    assert.equal((await w).changes, true);
+  });
+
+  await t('MEGA: disconnect signs the device out at MEGA', async () => {
+    await mega.signOut(rec);
+    assert.ok(!server.sids.has(rec.session.sid));
+    _setMegaLib({ Storage });
+    await assert.rejects(mega.list(rec), (e) => e.code === 'auth');
+  });
+}
+
 console.log(`\n${pass} tests passed`);

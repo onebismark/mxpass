@@ -1,7 +1,7 @@
 // What the vault app can ask the cloud code to do. Web version: called through the connector page
 // (bridge.js). Windows and Android apps: called directly (platform/cloud.js). Only encrypted .kdbx bytes,
 // and for the optional breach check 5-character hash prefixes, ever leave the device.
-import { accounts, accountFor, addWebdav, availableProviders, cancelSignIn, CloudError, PROV, sessionPasswords, startSignIn, waitSignIn } from './providers.js';
+import { accounts, accountFor, addMega, addWebdav, availableProviders, cancelSignIn, CloudError, PROV, sessionPasswords, startSignIn, waitSignIn } from './providers.js';
 import { http } from './net.js';
 
 async function rec(provider, acct) {
@@ -33,8 +33,16 @@ export const api = {
   },
   async write(provider, acct, id, data, rev) { return PROV[provider].write(await rec(provider, acct), { id }, data, rev || null); },
   async create(provider, acct, name, data) { return PROV[provider].create(await rec(provider, acct), name, data); },
-  async disconnect(provider, acct) { await accounts.remove(provider, acct); sessionPasswords.delete(acct); return true; },
-  async disconnectAll() { await accounts.clear(); sessionPasswords.clear(); return true; },
+  async disconnect(provider, acct) {
+    const r = await accounts.get(provider, acct).catch(() => null);
+    if (r && PROV[provider]?.signOut) await PROV[provider].signOut(r);
+    await accounts.remove(provider, acct); sessionPasswords.delete(acct); return true;
+  },
+  async disconnectAll() {
+    for (const r of await accounts.all().catch(() => [])) if (PROV[r.provider]?.signOut) await PROV[r.provider].signOut(r);
+    await accounts.clear(); sessionPasswords.clear(); return true;
+  },
+  async addMega(cfg) { return addMega(cfg); },
   async addWebdav(cfg) { return addWebdav(cfg); },
   async providers() { return availableProviders(); },
   async signInStart(provider) { return startSignIn(provider); },

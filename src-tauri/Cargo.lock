@@ -2242,7 +2242,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "mxpass"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "hidapi",
  "serde",
@@ -3905,7 +3905,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-mxandroid"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "tauri",
  "tauri-plugin",
