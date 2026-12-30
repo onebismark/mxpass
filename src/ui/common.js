@@ -64,7 +64,7 @@ for (const [key, field, empty] of [['db', 'db', null], ['fileName', 'name', ''],
   });
 }
 
-const FILE_COLORS = ['#cfaa5a', '#5ac8cf', '#a78bfa', '#4ade80', '#f472b6', '#fb923c'];
+const FILE_COLORS = ['#637dff', '#2dd4bf', '#a78bfa', '#4ade80', '#f472b6', '#fb923c'];
 let fileSeq = 0;
 export function newFileRec(props) {
   const used = new Set(S.files.map((f) => f.color));

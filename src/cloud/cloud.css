@@ -6,4 +6,4 @@ body {
 }
 @media (prefers-color-scheme: light) { body { background: #f5f3ee; color: #1c1a16; } }
 main { max-width: 26rem; padding: 2rem; text-align: center; }
-h1 { font-size: 1rem; letter-spacing: .08em; text-transform: uppercase; color: #cfaa5a; margin: 0 0 1rem; }
+h1 { font-size: 1rem; letter-spacing: .08em; text-transform: uppercase; color: #637dff; margin: 0 0 1rem; }
