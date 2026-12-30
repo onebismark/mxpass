@@ -135,6 +135,13 @@ async function renderAccounts(list) {
           renderAccounts(list);
         } }, mine.length > 1 ? `Disconnect ${a.label}` : 'Disconnect')))));
   }
+  if (accts.length > 1) put(list, h('div', { class: 'row cloud-logout-all' },
+    h('button', { class: 'btn small danger ghost', onclick: async () => {
+      if (!(await confirmBox('Log out of all cloud accounts?', 'MXPass signs out of every connected cloud account on this device. Your files in the cloud aren\'t touched, and offline copies stay on this device.', 'Log out of all', true))) return;
+      await cloud.disconnectAll();
+      toast('Logged out of all cloud accounts');
+      renderAccounts(list);
+    } }, icon('logout', 14), 'Log out of all accounts')));
   if (availErr) put(list, h('p', { class: 'muted small' }, `Couldn't load the list of cloud services: ${availErr}`, ' ', h('button', { class: 'btn small', onclick: () => renderAccounts(list) }, 'Try again')));
   else if (!avail.some((p) => PROVIDERS[p]?.oauth)) put(list, h('p', { class: 'muted small' }, 'Google Drive, OneDrive and Dropbox will appear here as soon as they\'re switched on.'));
 }
@@ -395,4 +402,24 @@ export async function chooseCloudAccount() {
       all.map((a) => h('button', { class: 'btn wide', onclick: () => { close(); resolve(a); } }, icon('cloud', 15), `${cloud.providerName(a.provider)} · ${a.label}`))),
     { onClose: () => resolve(null) });
   });
+}
+
+
+/** Home screen: a compact "Signed in to … · Log out" row, shown only when cloud accounts are connected. */
+export async function fillCloudAccounts(el, onChange) {
+  if (!cloud.enabled() || !cloud.cloudAvailable()) return;
+  let accts = [];
+  try { accts = await cloud.status(); } catch { return; }
+  if (!accts.length || !el.isConnected) return;
+  const names = [...new Set(accts.map((a) => cloud.providerName(a.provider)))].join(', ');
+  clear(el);
+  put(el, h('div', { class: 'cloud-signedin' },
+    icon('cloud', 14),
+    h('span', { class: 'muted small' }, `Signed in to ${names}`),
+    h('button', { class: 'btn small ghost', title: 'Sign out of your cloud accounts on this device', onclick: async () => {
+      if (!(await confirmBox('Log out of cloud?', 'MXPass signs out of all your connected cloud accounts on this device. Your files in the cloud aren\'t touched, and offline copies stay on this device.', 'Log out', true))) return;
+      await cloud.disconnectAll();
+      toast('Logged out of all cloud accounts');
+      onChange?.();
+    } }, 'Log out')));
 }

@@ -445,6 +445,23 @@ const fromApp = external.filter((r) => !r.fromCloudPage && !r.nav);
 if (fromApp.length) throw new Error(`requests from the app page: ${JSON.stringify(fromApp)}`);
 step(`${external.length} cloud requests, all made by the connector page (0 by the vault app)`);
 
+// 11b. Cloud log-out from the home screen
+await page.evaluate(() => sessionStorage.clear()); // reach a clean home screen (no auto-restored vault)
+await page.reload();
+await page.waitForSelector('.welcome-card', { timeout: 15000 });
+await page.waitForSelector('.cloud-signedin', { timeout: 12000 });
+if (!/Signed in to/.test(await page.locator('.cloud-signedin').textContent())) throw new Error('home-screen signed-in chip missing text');
+await page.locator('.cloud-signedin').getByRole('button', { name: 'Log out' }).click();
+await page.locator('.modal').last().getByRole('button', { name: 'Log out', exact: true }).click();
+await page.waitForSelector('.toast >> text=Logged out of all cloud accounts');
+await poll(async () => (await page.locator('.cloud-signedin').count()) === 0, { timeout: 8000 });
+if (await page.locator('.cloud-signedin').count()) throw new Error('still shows signed-in after logout');
+step('home-screen cloud log-out: signed out of all accounts');
+// reopen a vault so the remaining steps (which use the vault menu) have one
+await page.waitForSelector('.welcome-card');
+await page.getByRole('button', { name: 'Demo', exact: true }).click();
+await page.waitForSelector('.vault');
+
 // 12. Turn off again → back to fully blocked
 await settings();
 await page.getByRole('button', { name: 'Turn off cloud sync' }).click();

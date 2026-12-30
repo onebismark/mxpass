@@ -41,6 +41,7 @@ export function clear(el) {
 // Inline SVG icons built with createElementNS (no innerHTML).
 const PATHS = {
   lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z',
+  logout: 'M14 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-2M9 12h11M16 8l4 4-4 4',
   unlock: 'M7 11V8a5 5 0 0 1 9.6-2M5 11h14v10H5z',
   plus: 'M12 5v14M5 12h14',
   folder: 'M3 7h6l2 2h10v10H3z',
