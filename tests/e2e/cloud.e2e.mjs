@@ -339,6 +339,36 @@ step('cloud unreachable on open → offline copy opened (still linked to Dropbox
 await page.getByTitle('Menu', { exact: true }).click();
 await page.getByRole('button', { name: /^Close (vault|all vaults)/ }).click();
 
+// 9c. Offline edit, then the app is fully CLOSED before reconnecting → reopening online uploads it
+await page.waitForSelector('.recent-item');
+await page.locator('.recent-open').filter({ hasText: 'My Vault' }).first().click();
+await page.locator('.unlock .pw-wrap input').fill(P);
+await page.getByRole('button', { name: 'Open vault' }).click();
+await page.waitForSelector('.vault');
+dbxDown = true;
+await page.locator('.new-entry').click();
+await page.locator('.editor input').nth(0).fill('Closed offline entry');
+await page.getByRole('button', { name: 'Save entry' }).click();
+await page.waitForSelector('.toast >> text=Saved on this device', { timeout: 15000 });
+await page.waitForTimeout(400);
+const upBeforeClosed = [...dbx.values()][0].modified;
+// Fully quit MXPass while still offline: drop the tab session so nothing auto-restores (cold start).
+// Only the encrypted offline copy in IndexedDB remains, flagged as having unuploaded changes.
+await page.evaluate(() => sessionStorage.clear());
+await page.reload();
+dbxDown = false;
+await page.waitForSelector('.recent-item');
+const prow = page.locator('.recent-item').filter({ hasText: 'My Vault' }).first();
+if (!(await prow.textContent()).includes('unsynced')) throw new Error('reopened cloud row not flagged unsynced');
+await prow.locator('.recent-open').click();
+await page.locator('.unlock .pw-wrap input').fill(P);
+await page.getByRole('button', { name: 'Open vault' }).click();
+await page.waitForSelector('.entry >> text=Closed offline entry'); // the offline edit is present
+if (!(await poll(() => [...dbx.values()][0].modified > upBeforeClosed, { timeout: 15000, every: 100 }))) throw new Error('offline edit made before closing did not upload on reopen');
+step('offline edit survived a full app close and uploaded itself on reopen');
+await page.getByTitle('Menu', { exact: true }).click();
+await page.getByRole('button', { name: /^Close (vault|all vaults)/ }).click();
+
 // 10. WebDAV: add a server, save a copy there, list it
 await page.waitForSelector('text=Open from cloud');
 await page.getByRole('button', { name: 'Demo' }).click();
