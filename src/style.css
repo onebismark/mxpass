@@ -760,3 +760,10 @@ body { overscroll-behavior-y: none; }
 .clash-choice > :last-child { flex: none; }
 .clash-choice .clash-tick { margin-top: 8px; }
 @media (max-width: 520px) { .clash-choice { flex-direction: column; align-items: stretch; } }
+
+/* Cloud log-out: home-screen "signed in" chip and the settings "log out of all" row */
+.welcome-cloud:empty { display: none; }
+.welcome-cloud { display: flex; justify-content: center; }
+.cloud-signedin { display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg2); max-width: 100%; }
+.cloud-signedin span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cloud-logout-all { margin-top: 12px; }

@@ -143,6 +143,7 @@ async function renderWelcome() {
           h('div', { class: 'row gap two' },
             h('button', { class: 'btn big', onclick: () => createFlow() }, icon('plus'), 'New'),
             h('button', { class: 'btn big', title: 'Explore MXPass with a sample vault (password: demo)', onclick: openDemo }, icon('play'), 'Demo'))),
+        h('div', { class: 'welcome-cloud', ref: (el) => import('./ui/cloudui.js').then((m) => m.fillCloudAccounts(el, renderWelcome)).catch(() => {}) }),
         listBox,
         h('div', { class: 'net-row', ref: (el) => (welcomeNet = el) }),
         updates.asked() ? null : h('div', { ref: (el) => import('./ui/dialogs.js').then((d) => put(el, d.updatesAskCard())) }),
