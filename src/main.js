@@ -189,7 +189,7 @@ async function renderVaultList(box) {
     h('button', { class: 'recent-open', title: row.sub, onclick: () => openRow(row) },
       icon(row.kind === 'recent' ? 'folder' : row.kind === 'cloud' ? 'cloud' : 'database', 16),
       h('span', { class: 'gname' }, row.name),
-      row.cache ? h('span', { class: 'pill tiny', title: 'An encrypted copy is kept on this device for offline use' }, 'offline') : null,
+      row.cache ? h('span', { class: 'pill tiny', title: row.cache.pending ? 'Has changes made offline that haven\'t been uploaded yet' : 'An encrypted copy is kept on this device for offline use' }, row.cache.pending ? 'unsynced' : 'offline') : null,
       h('span', { class: 'muted small path' }, row.sub)),
     h('button', { class: 'icon-btn small', title: 'More', onclick: (e) => rowMenu(e.currentTarget, row) }, icon('menu', 14)))));
 }
@@ -207,6 +207,11 @@ async function openRow(row) {
       return;
     }
     if (row.kind === 'cloud') {
+      // Edits made offline and then the app was closed: open that newer local copy and upload it.
+      if (row.cache?.pending) {
+        const c = await device.getFile(row.cache.id);
+        if (c) return renderUnlock({ name: c.name, data: c.data, handle: row.item, mtime: c.remoteMtime ?? -1, pendingUpload: true });
+      }
       let f = null;
       try { f = await cloud.read(row.item); } catch (e) {
         if (!row.cache) throw e;
@@ -304,7 +309,7 @@ function autoLockSelect() {
       AUTOLOCK_CHOICES.map((m) => h('option', { value: m, selected: S.settings.autoLockMin === m }, `${m} minutes of inactivity`))));
 }
 
-async function renderUnlock({ name, data, handle, mtime = null, lockedFile = null }) {
+async function renderUnlock({ name, data, handle, mtime = null, lockedFile = null, pendingUpload = false }) {
   autofillSync();
   ready().catch(() => {}); // load the engine while the password is typed
   S.screen = 'locked';
@@ -427,6 +432,7 @@ async function renderUnlock({ name, data, handle, mtime = null, lockedFile = nul
           db, name: legacy ? name.replace(/\.kdb$/i, '.kdbx') : name, handle: h2, mtime, readOnly, dirty: legacy,
           convertedFrom: legacy ? name : null, key, ykSlot: legacy ? 0 : ykSlot,
         });
+        rec.pendingUpload = pendingUpload;
         addFile(rec);
         afterOpen(rec, data);
         if (legacy) toast('KeePass 1.x database converted. Save it to create the .kdbx file', 'warn');
@@ -632,14 +638,15 @@ async function afterOpen(rec, originalBytes) {
   warmWords();
   if (storage.isCloud(rec.handle)) {
     rec.lastSync = Date.now();
-    rec.syncState = 'synced';
-    setTimeout(() => syncNow(rec), 1500); // confirms it's current (or shows Offline if opened from the offline copy)
+    rec.syncState = rec.pendingUpload ? 'pending' : 'synced';
+    // Confirms it's current, or (when opened from a pending offline copy) merges + uploads promptly.
+    setTimeout(() => syncNow(rec), rec.pendingUpload ? 300 : 1500);
   }
   if (rec.handle && !storage.isDevice(rec.handle) && S.settings.rememberRecent) {
     if (storage.isCloud(rec.handle)) cloud.recentAdd(rec.handle); else recent.add(rec.handle, rec.name);
   }
   if (S.settings.cacheOpened && device.supported && rec.handle && !storage.isDevice(rec.handle) && originalBytes && rec.mtime !== -1) {
-    device.putFile({ id: device.cacheIdFor(rec.key), name: rec.name, data: originalBytes, origin: 'cache', remoteMtime: rec.mtime ?? null }).catch(() => {});
+    device.putFile({ id: device.cacheIdFor(rec.key), name: rec.name, data: originalBytes, origin: 'cache', remoteMtime: rec.mtime ?? null, pending: !!rec.pendingUpload }).catch(() => {});
   }
   if (storage.isDevice(rec.handle) && originalBytes && !(await device.getFile(rec.handle.device).catch(() => null))) {
     await device.putFile({ id: rec.handle.device, name: rec.name, data: originalBytes, origin: rec.handle.device.startsWith('cache:') ? 'cache' : 'device' }).catch(() => {});
@@ -830,11 +837,11 @@ async function saveNow(as, quiet, f) {
         f.lastSync = Date.now();
         f.syncState = 'synced';
         f.pendingUpload = false;
-        if (S.settings.cacheOpened && device.supported) device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: blob, origin: 'cache', remoteMtime: r.mtime }).catch(() => {});
+        if (S.settings.cacheOpened && device.supported) device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: blob, origin: 'cache', remoteMtime: r.mtime, pending: false }).catch(() => {});
         f.mtime = r.mtime;
       } catch (e) {
         // Couldn't reach the cloud: keep the changes safe on this device and upload later.
-        if (device.supported) await device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: blob, origin: 'cache', remoteMtime: f.mtime ?? null }).catch(() => {});
+        if (device.supported) await device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: blob, origin: 'cache', remoteMtime: f.mtime ?? null, pending: true }).catch(() => {});
         f.pendingUpload = true;
         setSync(f, e.code === 'auth' ? 'auth' : e.code === 'offline' ? 'offline' : 'error');
         if (e.code === 'auth') cloudReconnectToast(f, e.message);
@@ -855,7 +862,7 @@ async function saveNow(as, quiet, f) {
       } else {
         f.mtime = await storage.currentMtime(handle);
         if (!storage.isDevice(handle) && S.settings.rememberRecent) recent.add(handle, f.name);
-        if (!storage.isDevice(handle) && S.settings.cacheOpened && device.supported) device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: blob, origin: 'cache' }).catch(() => {});
+        if (!storage.isDevice(handle) && S.settings.cacheOpened && device.supported) device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: blob, origin: 'cache', pending: false }).catch(() => {});
       }
       f.demo = false;
     }
@@ -884,13 +891,31 @@ function setSync(f, state) {
  * changed (edited on another device), pull it and merge it in; if there are local changes, upload them.
  * Runs on "Sync now", when MXPass comes back to the foreground, and every few minutes while open.
  */
+/** Pull the current cloud copy into f.db (used before uploading edits made offline in a past session). */
+async function mergeRemote(f) {
+  const st = await cloud.stat(f.handle);
+  if (!st.rev || st.rev === f.handle.rev) return; // cloud unchanged since our base — nothing to merge
+  const remote = await cloud.read(f.handle);
+  const other = await openDatabase(remote.data, f.db.credentials).catch(() => null);
+  if (other && other.getDefaultGroup().uuid.equals(f.db.getDefaultGroup().uuid)) {
+    f.db.merge(other);
+    f.handle = { ...f.handle, rev: remote.handle.rev };
+    actions.rerender?.();
+  }
+}
+
 async function syncNow(f = S.file, { manual = false } = {}) {
   if (!f?.db || !storage.isCloud(f.handle) || f.readOnly) return;
   if (f.syncing) return f.syncing;
   f.syncing = (async () => {
     // Don't merge under someone's fingers: wait until the entry editor is closed.
     if (!manual && S.editing && f === S.file) return;
-    if (f.dirty || f.pendingUpload) { await save(false, !manual, f); return; } // the upload merges remote changes itself
+    if (f.dirty || f.pendingUpload) {
+      // Offline edits from a previous session: pull in any other-device changes before uploading, so
+      // nothing is overwritten even if the cloud copy advanced while we were away.
+      if (f.pendingUpload) await mergeRemote(f).catch(() => {});
+      await save(false, !manual, f); return; // the upload also merges on a write conflict
+    }
     if (manual) setSync(f, 'syncing'); // background checks run every few seconds: don't flash "Syncing…"
     try {
       const st = await cloud.stat(f.handle);
@@ -905,7 +930,7 @@ async function syncNow(f = S.file, { manual = false } = {}) {
         }
         f.db.merge(other);
         f.handle = { ...f.handle, rev: remote.handle.rev };
-        if (S.settings.cacheOpened && device.supported) device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: remote.data, origin: 'cache', remoteMtime: remote.mtime }).catch(() => {});
+        if (S.settings.cacheOpened && device.supported) device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: remote.data, origin: 'cache', remoteMtime: remote.mtime, pending: false }).catch(() => {});
         actions.rerender?.();
         scheduleSnapshot();
         toast(`Updated with changes from another device (${f.name})`, 'ok');
@@ -1163,7 +1188,7 @@ async function saveToCloud(f = S.file) {
     if (placed.blob) blob = placed.blob;
     Object.assign(f, { handle, name: handle.name, key: storage.handleKey(handle, handle.name), mtime, dirty: false, readOnly: false, demo: false, convertedFrom: null });
     if (S.settings.rememberRecent) cloud.recentAdd(handle);
-    if (S.settings.cacheOpened && device.supported) device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: blob, origin: 'cache', remoteMtime: mtime }).catch(() => {});
+    if (S.settings.cacheOpened && device.supported) device.putFile({ id: device.cacheIdFor(f.key), name: f.name, data: blob, origin: 'cache', remoteMtime: mtime, pending: false }).catch(() => {});
     actions.updateHeader?.();
     actions.rerender?.();
     scheduleSnapshot();
